@@ -35,3 +35,22 @@ async function savedTwice(){const name='test-'+crypto.randomUUID(),repo=await op
 test('missing current recovers previous and announces it; competing recovery is CAS protected',async()=>{const {name,repo}=await savedTwice();await changeStored(name,s=>s.delete('current'));const a=await initializeController(repo),b=await initializeController(await openRepository(name));assert.match(a.getSnapshot().recoveryNotice??'',/復旧/);assert.equal(a.getSnapshot().revision,0);for(const c of [a,b]){const p=await c.previewCommand({kind:'createEvent',name:'Recovered event'},0);assert.equal((await c.commitPreview(p.token,0)).ok,c===a);}assert.match(b.getSnapshot().saveError??'',/revision conflict/);});
 test('unsupported future schema and both corrupt records fail closed without overwrite',async()=>{const {name,repo}=await savedTwice();await changeStored(name,s=>s.put({schemaVersion:99,revision:1},'current'));await assert.rejects(()=>initializeController(repo),/Unsupported storage schema/);await assert.rejects(()=>repo.save(newWorkspace(),null),/Unsupported storage schema/);await changeStored(name,s=>{s.put({schemaVersion:2,revision:'bad'},'current');s.put({schemaVersion:2,revision:'bad'},'previous');});await assert.rejects(()=>initializeController(repo),/No valid storage backup/);await assert.rejects(()=>repo.save(newWorkspace(),null),/No valid storage backup/);});
 test('import preview contains DB diff and timetable counts, duplicate event rejected',async()=>{const {c}=await db();const p=await c.previewImport('db-csv',bytes('name,sub,parade,memberCount\nSynthetic A,参加,参加,4\nSynthetic B,不参加,参加しない,5\nSynthetic C,参加,参加,8'),1);assert.equal(p.valid,true);assert.match(p.changes.join(' '),/追加 1、保持 2、うち情報変更 1/);const t=await c.previewImport('tt-csv',bytes(',Main,,Sub,,Parade,\n9:00,Synthetic A,9:00,休憩,9:00,'),1);assert.equal(t.valid,true);assert.match(t.changes.join(' '),/出演配置 0 → 1/);const e=await c.previewCommand({kind:'createEvent',name:c.getSnapshot().event.name},1);assert.equal(e.valid,false);});
+test('rejects prototype-key IDs, null collection items, non-object tagVisibility and trimmed duplicate venue names',async()=>{
+  const base=newWorkspace();
+  const protoVenue=structuredClone(base);
+  const oldVid=protoVenue.events[0].event.venues[0].id;
+  protoVenue.events[0].event.venues[0].id='__proto__';
+  protoVenue.events[0].slots.forEach(s=>{if(s.venueId===oldVid)s.venueId='__proto__';});
+  assert.throws(()=>validate(protoVenue),/Invalid venues/);
+  assert.throws(()=>migrate({...structuredClone(base),events:[null]}),/Invalid workspace/);
+  const nullTeam=structuredClone(base);
+  (nullTeam.events[0].teams as unknown[]).push(null);
+  assert.throws(()=>validate(nullTeam),/Invalid collections/);
+  assert.throws(()=>applyCommand(base,{kind:'move',sources:[{kind:'waiting',venueId:'constructor',entryId:'x'}],destination:{kind:'waiting',venueId:'constructor'}}),/Unknown venue/);
+  assert.throws(()=>applyCommand(base,{kind:'settings',venueNames:['メイン','メイン ','パレ'],settings:base.events[0].event.settings}),/Duplicate or invalid venue name/);
+  const trimmed=applyCommand(base,{kind:'settings',venueNames:[' メイン ',' サブ ',' パレ '],settings:base.events[0].event.settings});
+  assert.deepEqual(active(trimmed).event.venues.map(v=>v.name),['メイン','サブ','パレ']);
+  const legacyRaw=JSON.parse(fixture('tt-system_backup.json').toString('utf8').replace(/^\uFEFF/,''));
+  legacyRaw.settings.tagVisibility='abc';
+  assert.throws(()=>migrate(legacyRaw),/Invalid tag settings/);
+});

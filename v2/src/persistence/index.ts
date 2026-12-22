@@ -9,7 +9,12 @@ function classify(value:unknown):RecordState{
   if(value===null||typeof value!=='object')return 'corrupt';
   const schema=(value as {schemaVersion?:unknown}).schemaVersion;
   if(schema!==undefined&&schema!==1&&schema!==2)return 'unsupported';
-  if(Object.prototype.hasOwnProperty.call(value,'metadata')){try{if(schema!==2)return 'unsupported';validateMetadata((value as Workspace).metadata);}catch{return 'unsupported';}}
+  if(Object.prototype.hasOwnProperty.call(value,'metadata')){
+    const meta=(value as {metadata?:unknown}).metadata;
+    if(schema!==2)return 'unsupported';
+    if(!meta||typeof meta!=='object'||Array.isArray(meta)||(meta as {metadataVersion?:unknown}).metadataVersion!==1)return 'unsupported';
+    try{validateMetadata(meta);}catch{return 'corrupt';}
+  }
   try{migrate(value);return 'valid';}catch{return 'corrupt';}
 }
 const revisionOf=(value:unknown):number|null=>(value as {revision?:number}|undefined)?.revision??null;

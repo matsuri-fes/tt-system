@@ -369,6 +369,203 @@ try {
     assert.equal(mErrors.length, 0, 'mobile errors: ' + mErrors.join('; '));
     return `scrollWidth=${sw}/${swAfter}, mutual exclusion & inert ok`;
   }, mPage);
+
+  await runCase('T3-08', 'Critic R2 polish: button styles, form layout, click-move, focus, print AA, mobile 44px/0-hit', async () => {
+    // 1. Desktop checks (dark mode is active on page after T3-05)
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const warnBtn = page.getByRole('button', { name: /警告/ });
+    const warnStyle = await warnBtn.evaluate(el => ({
+      bg: getComputedStyle(el).backgroundColor,
+      fg: getComputedStyle(el).color,
+      borderColor: getComputedStyle(el).borderColor,
+    }));
+    assert.notEqual(warnStyle.bg, 'rgb(239, 239, 239)', 'warn button lost warning bg');
+    assert.notEqual(warnStyle.bg, 'rgb(24, 24, 27)', 'warn button lost warning bg in dark');
+    assert.notEqual(warnStyle.bg, 'rgb(28, 28, 32)', 'warn button lost warning bg in dark');
+
+    // Config active focus moves into Config close button
+    const cfgBtn = page.locator('[data-t3-popover-toggle]');
+    await cfgBtn.click();
+    await page.waitForTimeout(200);
+    const cfgActive = await cfgBtn.evaluate(el => ({
+      bg: getComputedStyle(el).backgroundColor,
+      border: getComputedStyle(el).borderColor,
+    }));
+    assert(cfgActive.bg.startsWith('rgba(') || cfgActive.bg !== 'rgb(24, 24, 27)', 'active config bg missing: ' + cfgActive.bg);
+    const focusedCfgLabel = await page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+    assert.equal(focusedCfgLabel, 'Config を閉じる', 'focus must move inside floating Config: ' + focusedCfgLabel);
+
+    // Switch to click-move mode and test re-click deselect & unlocked special move select
+    await page.locator('aside.ttd-config-popover').getByRole('button', { name: 'クリック移動', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+
+    // Click placed card -> targeting active -> verify button inverted -> re-click deselects
+    const sampleCard = page.locator('.ttd-tt button.ttd-card:not(.ttd-special)').first();
+    await sampleCard.click();
+    const targetToggle = page.locator('.ttd-selection button[aria-pressed="true"]');
+    await targetToggle.waitFor({ state: 'visible' });
+    const targetStyle = await targetToggle.evaluate(el => ({ bg: getComputedStyle(el).backgroundColor, fg: getComputedStyle(el).color }));
+    assert.notEqual(targetStyle.bg, 'rgb(239, 239, 239)', 'targeting toggle lost primary bg');
+    assert.notEqual(targetStyle.bg, targetStyle.fg, 'targeting toggle bg==fg');
+    await sampleCard.click();
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('.ttd-selection').count(), 0, 're-clicking same card in click-move must clear selection');
+
+    // Unlocked special slot enters move selection in click-move mode
+    const specialBtn = page.locator('.ttd-tt button.ttd-special[draggable="true"]').first();
+    if (await specialBtn.count()) {
+      await specialBtn.click();
+      await page.waitForTimeout(100);
+      assert.equal(await page.locator('.ttd-selection').count(), 1, 'unlocked special must enter selection in click-move');
+      await specialBtn.click();
+      await page.waitForTimeout(100);
+      assert.equal(await page.locator('.ttd-selection').count(), 0, 're-clicking special must clear selection');
+    }
+
+    // Restore standard mode
+    await cfgBtn.click();
+    await page.waitForTimeout(150);
+    await page.locator('aside.ttd-config-popover').getByRole('group', { name: '操作モード' }).getByRole('button', { name: '標準', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+
+    // Dialog primary/danger button shapes + openModal clears stale message + versioning label grid
+    await page.getByRole('button', { name: '設定', exact: true }).click();
+    await page.locator('dialog[open]').waitFor({ state: 'visible' });
+    const primShape = await page.locator('dialog[open] button.ttd-primary').evaluate(el => ({
+      radius: getComputedStyle(el).borderRadius,
+      style: getComputedStyle(el).borderStyle,
+    }));
+    assert.notEqual(primShape.radius, '0px', 'ttd-primary lost border-radius');
+    assert.equal(primShape.style, 'solid', 'ttd-primary border-style=' + primShape.style);
+    const maxAttr = await page.locator('dialog[open] input[type="number"]').first().getAttribute('max');
+    assert.equal(maxAttr, '1440', 'threshold max attr missing');
+    await page.locator('dialog[open]').getByRole('button', { name: '閉じる' }).first().click();
+
+    await page.getByRole('button', { name: '版管理', exact: true }).click();
+    await page.locator('dialog[open] .tt-version-export').waitFor({ state: 'visible' });
+    const verLabelDisplay = await page.locator('dialog[open] .tt-version-export fieldset label').first().evaluate(el => getComputedStyle(el).display);
+    assert.equal(verLabelDisplay, 'grid', 'versioning label display=' + verLabelDisplay);
+    await page.screenshot({ path: path.join(outDir, 'desktop-dark-versioning-r2.png') });
+    await page.locator('dialog[open]').getByRole('button', { name: '閉じる' }).first().click();
+
+    // Clear modal danger button shape
+    await page.getByRole('button', { name: 'クリア', exact: true }).click();
+    await page.locator('dialog[open]').waitFor({ state: 'visible' });
+    const dangerShape = await page.locator('dialog[open] button.ttd-danger').evaluate(el => ({
+      radius: getComputedStyle(el).borderRadius,
+      style: getComputedStyle(el).borderStyle,
+    }));
+    assert.notEqual(dangerShape.radius, '0px', 'ttd-danger lost border-radius');
+    assert.equal(dangerShape.style, 'solid', 'ttd-danger border-style=' + dangerShape.style);
+    await page.locator('dialog[open]').getByRole('button', { name: '閉じる' }).first().click();
+
+    // Topbar icon button ghost check (theme toggle is idle ghost; expanded sidebar toggle is accent-soft)
+    const iconBg = await page.getByRole('button', { name: 'テーマ切替' }).evaluate(el => getComputedStyle(el).backgroundColor);
+    assert.equal(iconBg, 'rgba(0, 0, 0, 0)', 'idle icon button must be transparent ghost: ' + iconBg);
+    const expandedSbBg = await page.locator('[data-t3-sidebar-toggle]').evaluate(el => getComputedStyle(el).backgroundColor);
+    assert(expandedSbBg.startsWith('rgba(') && expandedSbBg !== 'rgba(0, 0, 0, 0)', 'expanded sidebar toggle must show accent-soft: ' + expandedSbBg);
+
+    // Dark Mode direct print badge contrast (WCAG AA >= 4.5:1)
+    await page.emulateMedia({ media: 'print', colorScheme: 'dark' });
+    await page.waitForTimeout(150);
+    const badgeContrast = await page.evaluate(() => {
+      const parse = s => {
+        const m = s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+        return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : null;
+      };
+      const blend = (fg, bg) => ({ r: fg.r * fg.a + bg.r * (1 - fg.a), g: fg.g * fg.a + bg.g * (1 - fg.a), b: fg.b * fg.a + bg.b * (1 - fg.a), a: 1 });
+      const lum = c => {
+        const ch = [c.r, c.g, c.b].map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+      };
+      const ratio = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const fg = parse(getComputedStyle(el).color);
+        const bg = blend(parse(getComputedStyle(el).backgroundColor), { r: 255, g: 255, b: 255, a: 1 });
+        const l1 = Math.max(lum(fg), lum(bg)), l2 = Math.min(lum(fg), lum(bg));
+        return (l1 + 0.05) / (l2 + 0.05);
+      };
+      return {
+        success: ratio('.t3-badge-success'),
+        warn: ratio('.t3-badge-warn'),
+      };
+    });
+    await page.emulateMedia({ media: 'screen', colorScheme: 'light' });
+    assert(badgeContrast.success === null || badgeContrast.success >= 4.5, 'print success badge contrast < 4.5: ' + badgeContrast.success);
+    assert(badgeContrast.warn === null || badgeContrast.warn >= 4.5, 'print warn badge contrast < 4.5: ' + badgeContrast.warn);
+
+    // 2. High-density message button single-line & openModal clears stale message
+    const hdFixture = path.resolve('tests/browser/fixtures/high-density.json');
+    await page.getByRole('button', { name: '読込', exact: true }).click();
+    await page.locator('dialog[open] input[type=file][accept*="json"]').setInputFiles(hdFixture);
+    await page.locator('.ttd-message').waitFor({ state: 'visible' });
+    const msgBtn = await page.locator('.ttd-message button').evaluate(el => ({
+      h: el.getBoundingClientRect().height,
+      ws: getComputedStyle(el).whiteSpace,
+    }));
+    assert.equal(msgBtn.ws, 'nowrap', 'message close button must be nowrap');
+    assert(msgBtn.h <= 34, 'message close button wrapped vertically: ' + msgBtn.h);
+    await page.screenshot({ path: path.join(outDir, 'desktop-dark-hd-message-r2.png') });
+    await page.getByRole('button', { name: '設定', exact: true }).click();
+    await page.locator('dialog[open]').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('dialog[open] p[role="alert"], dialog[open] p[role="status"]').count(), 0, 'openModal must clear stale message');
+    await page.locator('dialog[open]').getByRole('button', { name: '閉じる' }).first().click();
+
+    // 3. Mobile 390px checks: drawer focus + background inert, TT cell >= 44px, checkbox not stretched, 0-hit above table, ttm-primary shape
+    await mPage.getByRole('button', { name: 'メニューを開く' }).click();
+    await mPage.waitForTimeout(200);
+    assert.equal(await mPage.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'メニューを閉じる', 'mobile drawer focus must move to close btn');
+    assert.equal(await mPage.locator('.ttm-surface').evaluate(el => el.hasAttribute('inert')), true, 'mobile bg surface must be inert when drawer open');
+    await mPage.keyboard.press('Escape');
+    await mPage.waitForTimeout(150);
+    assert.equal(await mPage.locator('.ttm-surface').evaluate(el => el.hasAttribute('inert')), false, 'mobile bg surface inert must clear');
+
+    await mPage.getByRole('button', { name: '表示コントロール' }).click();
+    await mPage.waitForTimeout(200);
+    assert.equal(await mPage.evaluate(() => document.activeElement?.getAttribute('aria-label')), '表示コントロールを閉じる', 'mobile config focus must move to close btn');
+    await mPage.keyboard.press('Escape');
+    await mPage.waitForTimeout(150);
+
+    const cellH = await mPage.locator('.ttm-team-cell').first().evaluate(el => el.getBoundingClientRect().height);
+    assert(cellH >= 44, 'mobile TT team cell height < 44px: ' + cellH);
+
+    // Search 0-hit message above table
+    await mPage.getByRole('searchbox', { name: 'チーム検索' }).fill('zzzz_no_such_team_zzzz');
+    await mPage.waitForTimeout(150);
+    const emptyBox = await mPage.locator('main .ttm-empty').first().boundingBox();
+    assert(emptyBox && emptyBox.y < 300, 'mobile 0-hit msg must appear above table in viewport: ' + JSON.stringify(emptyBox));
+    await mPage.screenshot({ path: path.join(outDir, 'mobile-390-0hit-r2.png') });
+    await mPage.getByRole('searchbox', { name: 'チーム検索' }).fill('');
+    await mPage.waitForTimeout(150);
+
+    // Mobile PDF modal checkbox not stretched
+    await mPage.getByRole('button', { name: 'メニューを開く' }).click();
+    await mPage.waitForTimeout(150);
+    await mPage.locator('aside.ttm-drawer').getByRole('button', { name: 'PDF 出力', exact: true }).click();
+    await mPage.locator('dialog[open] .tt-report-confirm input[type="checkbox"]').waitFor({ state: 'visible' });
+    const cbBox = await mPage.locator('dialog[open] .tt-report-confirm input[type="checkbox"]').boundingBox();
+    assert(cbBox && cbBox.height <= 24 && cbBox.width <= 24, 'mobile checkbox stretched: ' + JSON.stringify(cbBox));
+    await mPage.screenshot({ path: path.join(outDir, 'mobile-390-pdf-dark-r2.png') });
+    await mPage.locator('dialog[open]').getByRole('button', { name: '閉じる' }).first().click();
+
+    // Mobile import preview .ttm-primary shape & 44px height
+    await mPage.getByRole('button', { name: '読込', exact: true }).click();
+    await mPage.locator('dialog[open] input[type="file"][accept*="json"]').setInputFiles(path.resolve('tests/browser/fixtures/big-legacy.json'));
+    const confirmBtn = mPage.locator('dialog[open] button.ttm-primary');
+    await confirmBtn.waitFor({ state: 'visible' });
+    const mPrim = await confirmBtn.evaluate(el => ({
+      h: el.getBoundingClientRect().height,
+      radius: getComputedStyle(el).borderRadius,
+      style: getComputedStyle(el).borderStyle,
+    }));
+    assert(mPrim.h >= 44 && mPrim.radius !== '0px' && mPrim.style === 'solid', 'ttm-primary degraded: ' + JSON.stringify(mPrim));
+    await mPage.locator('dialog[open]').getByRole('button', { name: '閉じる' }).first().click();
+
+    return `R2 verified (cellH=${cellH.toFixed(1)}, cb=${cbBox.height.toFixed(1)}, printSuccess=${badgeContrast.success?.toFixed(2)})`;
+  }, page);
 } finally {
-  await finish(7);
+  await finish(8);
 }

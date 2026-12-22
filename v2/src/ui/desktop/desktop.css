@@ -11,19 +11,21 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .ttd-main-btns,
-  .ttd-header button:not(.t3-btn-primary):not(.t3-badge),
-  .ttd-toolbar button:not(.t3-btn-primary):not(.t3-badge),
-  .ttd-selection button:not(.t3-btn-primary):not(.t3-badge),
-  .ttd-status button:not(.t3-btn-primary):not(.t3-badge),
-  .ttd-message button:not(.t3-btn-primary):not(.t3-badge),
-  .ttd-dialog button:not(.t3-btn-primary):not(.t3-badge):not(.ttd-primary):not(.ttd-danger),
-  .ttd-header input,
-  .ttd-toolbar input,
-  .ttd-dialog input:not([type="checkbox"]),
-  .ttd-header select,
-  .ttd-toolbar select,
-  .ttd-dialog select {
+  :where(
+    .ttd-main-btns,
+    .ttd-header button:not(.t3-btn-primary):not(.t3-badge),
+    .ttd-toolbar button:not(.t3-btn-primary):not(.t3-badge),
+    .ttd-selection button:not(.t3-btn-primary):not(.t3-badge),
+    .ttd-status button:not(.t3-btn-primary):not(.t3-badge),
+    .ttd-message button:not(.t3-btn-primary):not(.t3-badge),
+    .ttd-dialog button:not(.t3-btn-primary):not(.t3-badge),
+    .ttd-header input,
+    .ttd-toolbar input,
+    .ttd-dialog input:not([type="checkbox"]),
+    .ttd-header select,
+    .ttd-toolbar select,
+    .ttd-dialog select
+  ) {
     font: inherit;
     color: var(--t3-text);
     background: var(--t3-surface);
@@ -33,23 +35,27 @@
     padding: 2px 7px;
   }
 
-  .ttd-header button:not(.t3-btn-primary):not(.t3-badge),
-  .ttd-toolbar button:not(.t3-btn-primary):not(.t3-badge),
-  .ttd-selection button:not(.t3-btn-primary):not(.t3-badge),
-  .ttd-status button:not(.t3-btn-primary):not(.t3-badge),
-  .ttd-message button:not(.t3-btn-primary):not(.t3-badge),
-  .ttd-dialog button:not(.t3-btn-primary):not(.t3-badge):not(.ttd-primary):not(.ttd-danger) {
+  :where(
+    .ttd-header button:not(.t3-btn-primary):not(.t3-badge),
+    .ttd-toolbar button:not(.t3-btn-primary):not(.t3-badge),
+    .ttd-selection button:not(.t3-btn-primary):not(.t3-badge),
+    .ttd-status button:not(.t3-btn-primary):not(.t3-badge),
+    .ttd-message button:not(.t3-btn-primary):not(.t3-badge),
+    .ttd-dialog button:not(.t3-btn-primary):not(.t3-badge)
+  ) {
     cursor: pointer;
     box-shadow: var(--t3-shadow-xs);
     transition: background-color var(--t3-duration-fast) ease, border-color var(--t3-duration-fast) ease, color var(--t3-duration-fast) ease;
   }
 
-  .ttd-header button:not(.t3-btn-primary):not(.t3-badge):hover:not(:disabled),
-  .ttd-toolbar button:not(.t3-btn-primary):not(.t3-badge):hover:not(:disabled),
-  .ttd-selection button:not(.t3-btn-primary):not(.t3-badge):hover:not(:disabled),
-  .ttd-status button:not(.t3-btn-primary):not(.t3-badge):hover:not(:disabled),
-  .ttd-message button:not(.t3-btn-primary):not(.t3-badge):hover:not(:disabled),
-  .ttd-dialog button:not(.t3-btn-primary):not(.t3-badge):not(.ttd-primary):not(.ttd-danger):hover:not(:disabled) {
+  :where(
+    .ttd-header button:not(.t3-btn-primary):not(.t3-badge):hover:not(:disabled),
+    .ttd-toolbar button:not(.t3-btn-primary):not(.t3-badge):hover:not(:disabled),
+    .ttd-selection button:not(.t3-btn-primary):not(.t3-badge):hover:not(:disabled),
+    .ttd-status button:not(.t3-btn-primary):not(.t3-badge):hover:not(:disabled),
+    .ttd-message button:not(.t3-btn-primary):not(.t3-badge):hover:not(:disabled),
+    .ttd-dialog button:not(.t3-btn-primary):not(.t3-badge):not(.ttd-primary):not(.ttd-danger):hover:not(:disabled)
+  ) {
     background: var(--t3-surface-hover);
     border-color: var(--tt-border-strong);
   }
@@ -561,6 +567,7 @@
   .ttd-shell .ttd-warn {
     background: var(--tt-warning-bg);
     color: var(--tt-warning);
+    border-color: var(--tt-warning-border);
   }
 
   .ttd-haswarn {
@@ -841,6 +848,11 @@
     flex-shrink: 0;
   }
 
+  .ttd-message button {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
   /* Dialog */
   .ttd-shell .ttd-dialog {
     width: min(680px, calc(100% - 24px));
@@ -887,7 +899,7 @@
     overflow-wrap: anywhere;
   }
 
-  .ttd-dialog label {
+  :where(.ttd-dialog) label {
     display: flex;
     align-items: center;
     gap: 6px;

@@ -6,7 +6,8 @@ import {createController,initializeController} from '../../src/controller';
 import {active,newWorkspace,validate,type Workspace} from '../../src/domain';
 import {migrate} from '../../src/io';
 import {MemoryRepository,openRepository} from '../../src/persistence';
-import {canonicalJson,createMetadata,editionFilename,readProfile,saveProfile,snapshotHash,validateMetadata} from '../../src/versioning';
+import {canonicalJson,createMetadata,editionFilename,readProfile,reportSource,saveProfile,snapshotHash,validateMetadata} from '../../src/versioning';
+import {renderReport} from '../../src/report/model';
 import type {VersionController} from '../../src/contract';
 import type {EditionInput} from '../../src/version-report-contract';
 const input:EditionInput={label:'審査配置調整',editorLabel:'合成編集者',environmentLabel:'PC',note:'合成データ',status:'review'};
@@ -135,4 +136,39 @@ test('local profile is separate from imported editor name',async()=>{
     assert.deepEqual(c.getEditorProfile(),{editorLabel:'端末利用者',environmentLabel:'スマホ'});
     assert.equal((await c.getEditionState()).metadata!.checkpoint.editorLabel,input.editorLabel);
   }finally{if(prior)Object.defineProperty(globalThis,'localStorage',prior);else Reflect.deleteProperty(globalThis,'localStorage');}
+});
+test('saveProfile ignores quota errors, corrupt metadataVersion=1 recovers previous, mismatched checkpoint event falls back to draft',async()=>{
+  const prior=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:()=>null,setItem:()=>{throw new DOMException('Quota exceeded','QuotaExceededError');}}});
+  try{
+    assert.doesNotThrow(()=>saveProfile({editorLabel:'合成編集者',environmentLabel:'制限環境'}));
+    const c=await initializeController(new MemoryRepository());
+    assert.ok((await create(c)).filename.endsWith('.json'));
+  }finally{if(prior)Object.defineProperty(globalThis,'localStorage',prior);else Reflect.deleteProperty(globalThis,'localStorage');}
+
+  const name='test-meta-recover-'+crypto.randomUUID();
+  const repo=await openRepository(name);
+  const ctrl=await initializeController(repo);
+  await create(ctrl);
+  await edit(ctrl,'破損前編集');
+  const patch=async(fn:(store:IDBObjectStore)=>void)=>{
+    const raw=await new Promise<IDBDatabase>((resolve,reject)=>{const r=indexedDB.open(name,1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+    await new Promise<void>((resolve,reject)=>{const tx=raw.transaction('workspace','readwrite');fn(tx.objectStore('workspace'));tx.oncomplete=()=>resolve();tx.onabort=tx.onerror=()=>reject(tx.error);});
+    raw.close();
+  };
+  await patch(s=>s.put({...newWorkspace(),metadata:{metadataVersion:1,history:[],omittedHistoryCount:0,checkpoint:{broken:true}}},'current'));
+  const recovered=await initializeController(await openRepository(name));
+  assert.match(recovered.getSnapshot().recoveryNotice??'',/復旧/);
+  assert.equal(recovered.getSnapshot().revision,1);
+  await patch(s=>s.put({...newWorkspace(),metadata:{metadataVersion:9,history:[],omittedHistoryCount:0}},'current'));
+  await assert.rejects(async()=>initializeController(await openRepository(name)),/Unsupported storage schema/);
+  await patch(s=>s.put({...newWorkspace(),metadata:null},'current'));
+  await assert.rejects(async()=>initializeController(await openRepository(name)),/Unsupported storage schema/);
+
+  const w=newWorkspace(),c2=createController(new MemoryRepository(),w);
+  w.metadata=await createMetadata(w,c2.getSnapshot(),input);
+  w.metadata.checkpoint.eventId='other-event-id';
+  const src=await reportSource(w,c2.getSnapshot());
+  assert.equal(src.stamp.kind,'draft');
+  assert.match(renderReport(src,'venue-public'),/会場別公開/);
 });
