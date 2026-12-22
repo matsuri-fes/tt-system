@@ -1,0 +1,121 @@
+@layer tokens, base, layout, components, app;
+
+@layer app {
+  .tt-advanced-export {
+    margin-top: 12px;
+    border-top: 1px solid var(--t3-border);
+    padding-top: 10px;
+    display: grid;
+    gap: 8px;
+    color: var(--t3-text);
+  }
+
+  .tt-advanced-export h3 {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--t3-text);
+  }
+
+  .tt-advanced-export-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .tt-report-panel {
+    display: grid;
+    gap: 8px;
+    color: var(--t3-text);
+  }
+
+  .tt-report-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 8px 10px;
+    border: 1px solid var(--t3-border);
+    border-radius: var(--t3-radius-md);
+    background: var(--t3-surface-subtle);
+  }
+
+  .tt-report-controls label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--t3-text);
+  }
+
+  .tt-report-section {
+    display: grid;
+    gap: 6px;
+  }
+
+  .tt-report-section h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .tt-report-section p {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--t3-text-secondary);
+  }
+
+  .tt-report-alert {
+    padding: 6px 10px;
+    border-left: 3px solid var(--tt-warning-border);
+    background: var(--tt-warning-bg);
+    color: var(--tt-warning) !important;
+    border-radius: var(--t3-radius-xs);
+  }
+
+  .tt-report-note {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--t3-text-muted);
+  }
+
+  .tt-report-confirm {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 6px 8px;
+    border: 1px solid var(--t3-border);
+    border-radius: var(--t3-radius-sm);
+    background: var(--t3-surface-subtle);
+    font-size: 12px;
+  }
+
+  .tt-report-confirm input[type="checkbox"] {
+    margin-top: 2px;
+    flex-shrink: 0;
+  }
+
+  .tt-report-frame {
+    width: 100%;
+    height: 62vh;
+    min-height: 360px;
+    border: 1px solid var(--t3-border-strong);
+    border-radius: var(--t3-radius-md);
+    background: #ffffff !important;
+    color-scheme: light !important;
+  }
+
+  .tt-report-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--t3-text-secondary);
+  }
+}
