@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import type {EditionState,ExportFile,VersionController} from '../../contract';
 import type {EditionInput,EditionStatus} from '../../version-report-contract';
+import {errorText,isStorageConflict,reloadLatest} from '../shared';
 import './versioning.css';
 
 export interface ExportDialogProps {
@@ -16,7 +17,7 @@ function download(file:ExportFile) {
   const a=document.createElement('a');a.href=url;a.download=file.filename;document.body.append(a);
   try{a.click();}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 }
-const message=(e:unknown)=>e instanceof Error?e.message:String(e);
+const message=(e:unknown)=>errorText(e);
 const statusLabel={draft:'下書き',review:'確認用',final:'確定（自己申告）'};
 const fmt=(time:string)=>new Date(time).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+' JST';
 
@@ -24,13 +25,13 @@ export function ExportDialog({controller,onClose,onDownload=download}:ExportDial
   const [profile]=useState(()=>controller.getEditorProfile());
   const [label,setLabel]=useState(''),[editorLabel,setEditor]=useState(profile.editorLabel),[environmentLabel,setEnvironment]=useState(profile.environmentLabel??''),[note,setNote]=useState('');
   const [status,setStatus]=useState<EditionStatus>('draft');
-  const [state,setState]=useState<EditionState>(),[saveStatus,setSaveStatus]=useState(controller.getSnapshot().saveStatus);
+  const [state,setState]=useState<EditionState>(),[saveStatus,setSaveStatus]=useState(controller.getSnapshot().saveStatus),[saveError,setSaveError]=useState(controller.getSnapshot().saveError);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [preview,setPreview]=useState<{filename:string;sequence:number;eventCount:number;revision:number;input:EditionInput}>();
   const [ack,setAck]=useState(false);
   useEffect(()=>{
     let alive=true, generation=0;
-    const update=()=>{const n=++generation;setSaveStatus(controller.getSnapshot().saveStatus);controller.getEditionState().then(s=>{if(alive&&n===generation){setState(s);setPreview(p=>p&&p.revision===s.revision?p:undefined);}}).catch(e=>{if(alive&&n===generation)setError(message(e));});};
+    const update=()=>{const n=++generation,snap=controller.getSnapshot();setSaveStatus(snap.saveStatus);setSaveError(snap.saveError);controller.getEditionState().then(s=>{if(alive&&n===generation){setState(s);setPreview(p=>p&&p.revision===s.revision?p:undefined);}}).catch(e=>{if(alive&&n===generation)setError(message(e));});};
     const unsub=controller.subscribe(update);update();return()=>{alive=false;unsub();};
   },[controller]);
   const reset=()=>{setPreview(undefined);setAck(false);setError('');};
@@ -42,7 +43,7 @@ export function ExportDialog({controller,onClose,onDownload=download}:ExportDial
     if(!preview||!ack)return;
     controller.setEditorProfile(preview.input);
     const result=await controller.createEdition(preview.input,preview.revision);
-    if(!result.ok)throw Error(result.error+'。確定前の状態を維持しています。保存の再試行または破棄を行ってください。');
+    if(!result.ok)throw Error(isStorageConflict(result.error)?errorText(result.error):errorText(result.error)+'。確定前の状態を維持しています。保存の再試行または破棄を行ってください。');
     setPreview(undefined);setAck(false);
     setNotice('版を確定しました。ダウンロードを開始します。');
     try{await onDownload(result.file);setNotice('版を確定し、ダウンロードを開始しました。端末への保存完了はブラウザで確認してください。');}
@@ -72,8 +73,10 @@ export function ExportDialog({controller,onClose,onDownload=download}:ExportDial
       <div className="tt-version-actions"><button type="button" disabled={busy} onClick={reset}>入力に戻る</button><button type="button" disabled={blocked||!ack} onClick={()=>void commit()}>版を確定して書き出す</button></div>
     </div>}
     {saveStatus==='error'&&<div className="tt-version-actions">
-      <button type="button" disabled={busy} onClick={()=>void run(async()=>{const r=await controller.retrySave();if(!r.ok)throw Error(r.error);setPreview(undefined);setAck(false);setNotice('保存を再試行しました。現在の版の状態を確認してください。');})}>保存を再試行</button>
-      <button type="button" disabled={busy} onClick={()=>void run(async()=>{if(!window.confirm('未確定の変更を破棄しますか？'))return;const r=await controller.discardPending();if(!r.ok)throw Error(r.error);reset();})}>未確定の変更を破棄</button>
+      {isStorageConflict(saveError)
+        ?<button type="button" disabled={busy} onClick={reloadLatest}>最新状態を再読込</button>
+        :<><button type="button" disabled={busy} onClick={()=>void run(async()=>{const r=await controller.retrySave();if(!r.ok)throw Error(r.error);setPreview(undefined);setAck(false);setNotice('保存を再試行しました。現在の版の状態を確認してください。');})}>保存を再試行</button>
+        <button type="button" disabled={busy} onClick={()=>void run(async()=>{if(!window.confirm('未確定の変更を破棄しますか？'))return;const r=await controller.discardPending();if(!r.ok)throw Error(r.error);reset();})}>未確定の変更を破棄</button></>}
     </div>}
     {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
     {current&&<details><summary>版履歴（{state!.metadata!.history.length+1}件）</summary>

@@ -16,6 +16,7 @@ export function errorText(error:unknown):string{
     [/Invalid legacy backup|Invalid workspace/,'バックアップの形式または内容が不正です。'],
     [/Duplicate event name/,'同名のイベントが既に存在します。'],
     [/Missing or duplicate name|Duplicate or invalid team name/,'チーム名が空欄、または重複しています。'],
+    [/Duplicate or invalid venue name/,'会場名が空欄、または重複しています。'],
     [/Invalid member count/,'人数が不正です。0以上の整数を入力してください。'],
     [/DB import omits existing names/,'既存チームがDBから欠落しています。名称変更・削除は先に明示的に実施してください。'],
     [/Invalid.*placement|Invalid entry/,'出演資格または配置の整合性に問題があります。'],

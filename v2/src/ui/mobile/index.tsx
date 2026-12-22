@@ -145,10 +145,22 @@ export function MobileView({ snapshot, controller }: ViewProps) {
   const scroll = useRef<HTMLElement>(null);
   const positions = useRef<Record<Page, number>>({ tt: 0, teams: 0, waiting: 0, warnings: 0 });
   const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreMenuFocusRef = useRef(false);
+  const drawerCloseBtnRef = useRef<HTMLButtonElement>(null);
   const configBtnRef = useRef<HTMLButtonElement>(null);
+  const configCloseBtnRef = useRef<HTMLButtonElement>(null);
   const configRef = useRef<HTMLElement | null>(null);
+  const setBgInert = useInert<HTMLDivElement>(drawerOpen);
   const setDrawerInert = useInert<HTMLElement>(!drawerOpen);
   const setConfigInert = useInert<HTMLElement>(!configOpen);
+
+  // Restore focus to the menu button after useInert clears inert on .ttm-surface.
+  useEffect(() => {
+    if (!drawerOpen && restoreMenuFocusRef.current) {
+      restoreMenuFocusRef.current = false;
+      menuBtnRef.current?.focus();
+    }
+  }, [drawerOpen]);
 
   const venues = useMemo(() => [...snapshot.event.venues].sort((a, b) => a.order - b.order), [snapshot.event.venues]);
   const [visibleVenueIds, setVisibleVenueIds] = useState<VenueId[]>(() => venues.map(v => v.id));
@@ -196,8 +208,8 @@ export function MobileView({ snapshot, controller }: ViewProps) {
   const manualHref = window.location.pathname.includes("/preview/v2/") ? "../../manual.html" : "../manual.html";
 
   const closeDrawer = (restoreFocus = false) => {
+    if (restoreFocus) restoreMenuFocusRef.current = true;
     setDrawerOpen(false);
-    if (restoreFocus) menuBtnRef.current?.focus();
   };
   const closeConfig = (restoreFocus = false) => {
     setConfigOpen(false);
@@ -217,6 +229,30 @@ export function MobileView({ snapshot, controller }: ViewProps) {
       return next;
     });
   };
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    let rafB = 0;
+    const rafA = window.requestAnimationFrame(() => {
+      rafB = window.requestAnimationFrame(() => drawerCloseBtnRef.current?.focus());
+    });
+    return () => {
+      window.cancelAnimationFrame(rafA);
+      if (rafB) window.cancelAnimationFrame(rafB);
+    };
+  }, [drawerOpen]);
+
+  useEffect(() => {
+    if (!configOpen) return;
+    let rafB = 0;
+    const rafA = window.requestAnimationFrame(() => {
+      rafB = window.requestAnimationFrame(() => configCloseBtnRef.current?.focus());
+    });
+    return () => {
+      window.cancelAnimationFrame(rafA);
+      if (rafB) window.cancelAnimationFrame(rafB);
+    };
+  }, [configOpen]);
 
   useEffect(() => {
     if (!drawerOpen && !configOpen) return;
@@ -336,6 +372,7 @@ export function MobileView({ snapshot, controller }: ViewProps) {
   }
 
   return <div className="ttm-shell" data-density={density}>
+    <div className="ttm-surface" ref={setBgInert}>
     <header className="ttm-header">
       <button
         ref={menuBtnRef}
@@ -386,6 +423,7 @@ export function MobileView({ snapshot, controller }: ViewProps) {
 
     <main ref={scroll} className="ttm-scroll" aria-label={pages.find(p => p.id === page)?.label}>
       {page === "tt" && <>
+        {filtered.length === 0 && snapshot.entries.length > 0 && <p className="ttm-empty">検索条件に一致するチームがありません。</p>}
         <table className="ttm-timetable" aria-label={isVenueFiltered ? visibleVenues.length + "会場タイムテーブル" : "全3会場タイムテーブル"}>
           <colgroup><col className="ttm-time-col" />{visibleVenues.map(v => <col key={v.id} />)}</colgroup>
           <thead><tr><th scope="col">時刻</th>{visibleVenues.map(v => <th scope="col" key={v.id}>{v.name}</th>)}</tr></thead>
@@ -400,7 +438,6 @@ export function MobileView({ snapshot, controller }: ViewProps) {
           </tr>)}</tbody>
         </table>
         {!rows.length && <p className="ttm-empty">時間枠がありません。</p>}
-        {filtered.length === 0 && snapshot.entries.length > 0 && <p className="ttm-empty">検索条件に一致するチームがありません。</p>}
       </>}
       {page === "teams" && <ul className="ttm-list">
         {[...filtered].sort((a, b) => a.team.name.localeCompare(b.team.name, "ja") || a.entry.id.localeCompare(b.entry.id)).map(v => <li key={v.entry.id}>{teamButton(v)}</li>)}
@@ -421,6 +458,7 @@ export function MobileView({ snapshot, controller }: ViewProps) {
     </main>
 
     <nav className="ttm-nav" aria-label="画面切替">{pages.map(p => <button type="button" key={p.id} aria-pressed={p.id === page} onClick={() => switchPage(p.id)}>{p.label}</button>)}</nav>
+    </div>
 
     <div className={"t3-sidebar-backdrop" + (drawerOpen ? " visible" : "")} aria-hidden="true" onClick={() => closeDrawer(true)} />
     <aside
@@ -434,7 +472,7 @@ export function MobileView({ snapshot, controller }: ViewProps) {
           <span className="t3-brand-mark" aria-hidden="true">TT</span>
           <span>TT-System</span>
         </div>
-        <button type="button" className="ttm-icon-btn" aria-label="メニューを閉じる" onClick={() => closeDrawer(true)}>
+        <button ref={drawerCloseBtnRef} type="button" className="ttm-icon-btn" aria-label="メニューを閉じる" onClick={() => closeDrawer(true)}>
           <IconX />
         </button>
       </div>
@@ -487,7 +525,7 @@ export function MobileView({ snapshot, controller }: ViewProps) {
     >
       <div className="t3-popover-head">
         <span className="t3-popover-title"><IconSliders />表示コントロール</span>
-        <button type="button" className="ttm-icon-btn" aria-label="表示コントロールを閉じる" onClick={() => closeConfig(true)}>
+        <button ref={configCloseBtnRef} type="button" className="ttm-icon-btn" aria-label="表示コントロールを閉じる" onClick={() => closeConfig(true)}>
           <IconX />
         </button>
       </div>

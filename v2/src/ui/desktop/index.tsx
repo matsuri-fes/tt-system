@@ -171,6 +171,7 @@ export function DesktopView({ snapshot, controller }: ViewProps) {
   const ttScroll = useRef<HTMLDivElement>(null);
   const sidebarToggleRef = useRef<HTMLButtonElement>(null);
   const configBtnRef = useRef<HTMLButtonElement>(null);
+  const configCloseBtnRef = useRef<HTMLButtonElement>(null);
   const configRef = useRef<HTMLElement | null>(null);
   const setSidebarInert = useInert<HTMLElement>(sidebarCollapsed);
   const setConfigInert = useInert<HTMLElement>(!configOpen);
@@ -223,6 +224,19 @@ export function DesktopView({ snapshot, controller }: ViewProps) {
       observer.disconnect();
     };
   }, [sidebarCollapsed, sidebarWidth, viewMode, visibleVenueKey, density, fold]);
+
+  // Move keyboard focus into floating Config when opened (double-rAF waits for visibility:visible style commit).
+  useEffect(() => {
+    if (!configOpen) return;
+    let rafB = 0;
+    const rafA = window.requestAnimationFrame(() => {
+      rafB = window.requestAnimationFrame(() => configCloseBtnRef.current?.focus());
+    });
+    return () => {
+      window.cancelAnimationFrame(rafA);
+      if (rafB) window.cancelAnimationFrame(rafB);
+    };
+  }, [configOpen]);
 
   // Close floating Config on Escape or outside click, returning focus to trigger.
   useEffect(() => {
@@ -381,6 +395,7 @@ export function DesktopView({ snapshot, controller }: ViewProps) {
   });
 
   const openModal = (next: Modal, nextExportPanel: 'edition' | 'report' | null = null) => {
+    report('');
     setConfigOpen(false);
     setExportPanel(nextExportPanel);
     setModal(next);
@@ -462,7 +477,14 @@ export function DesktopView({ snapshot, controller }: ViewProps) {
       onClick={ev => {
         ev.stopPropagation();
         if (readonly) { showDetail(e.entry.id); return; }
-        if (targeting && s.kind === 'slot') { void move(selection, { kind: 'slot', slotId: s.slotId }); return; }
+        if (targeting && s.kind === 'slot') {
+          if (!ev.ctrlKey && !ev.metaKey && selection.length === 1 && selectedKeys.has(sourceKey(s))) {
+            clearSelection();
+            return;
+          }
+          void move(selection, { kind: 'slot', slotId: s.slotId });
+          return;
+        }
         select(s, ev.ctrlKey || ev.metaKey);
       }}
       onDoubleClick={ev => { ev.stopPropagation(); showDetail(e.entry.id); }}
@@ -678,7 +700,7 @@ export function DesktopView({ snapshot, controller }: ViewProps) {
                   const occ = s.occupancy; const entry = occ.kind === 'entry' ? byId.get(occ.entryId) : undefined;
                   return <td key={v.id} className={hover === key ? 'ttd-drop' : ''} {...dropProps(dest, key)} onContextMenu={ev => { if (occ.kind !== 'entry' && !busy && !readonly) { ev.preventDefault(); showSpecial(s); } }}>
                     {entry ? card(entry, source)
-                      : occ.kind === 'special' ? <button type="button" className={'ttd-card ttd-special' + (selectedKeys.has(sourceKey(source)) ? ' ttd-selected' : '')} draggable={!occ.locked && !busy && !readonly} aria-pressed={selectedKeys.has(sourceKey(source))} onDragStart={ev => startDrag(ev, source)} onDragEnd={endDrag} onClick={() => targeting && !readonly ? void move(selection, dest) : showSpecial(s)} title="特殊枠を編集">{occ.locked ? '🔒 ' : ''}{occ.label}</button>
+                      : occ.kind === 'special' ? <button type="button" className={'ttd-card ttd-special' + (selectedKeys.has(sourceKey(source)) ? ' ttd-selected' : '')} draggable={!occ.locked && !busy && !readonly} aria-pressed={selectedKeys.has(sourceKey(source))} onDragStart={ev => startDrag(ev, source)} onDragEnd={endDrag} onClick={ev => { ev.stopPropagation(); if (readonly) { showSpecial(s); return; } if (targeting) { if (selection.length === 1 && selectedKeys.has(sourceKey(source))) { clearSelection(); return; } void move(selection, dest); return; } if (interactionMode === 'click-move') { select(source, false); return; } showSpecial(s); }} onDoubleClick={ev => { ev.stopPropagation(); showSpecial(s); }} title={interactionMode === 'click-move' && !occ.locked ? 'クリックで移動選択 · ダブルクリックで特殊枠を編集' : '特殊枠を編集'}>{occ.locked ? '🔒 ' : ''}{occ.label}</button>
                         : occ.kind === 'entry' ? <span className="ttd-warn">不明なチーム</span>
                           : <button type="button" className="ttd-empty" disabled={busy || readonly} aria-label={clock(minute) + ' ' + v.name + (targeting ? ' に移動' : ' 特殊枠を作成')} onClick={() => targeting && !readonly ? void move(selection, dest) : showSpecial(s)}>＋</button>}
                   </td>;
@@ -731,7 +753,7 @@ export function DesktopView({ snapshot, controller }: ViewProps) {
     >
       <div className="t3-popover-head">
         <span className="t3-popover-title"><IconSliders />Config</span>
-        <button type="button" className="t3-icon-btn" aria-label="Config を閉じる" onClick={() => { setConfigOpen(false); configBtnRef.current?.focus(); }}>
+        <button ref={configCloseBtnRef} type="button" className="t3-icon-btn" aria-label="Config を閉じる" onClick={() => { setConfigOpen(false); configBtnRef.current?.focus(); }}>
           <IconX />
         </button>
       </div>
@@ -815,7 +837,7 @@ export function DesktopView({ snapshot, controller }: ViewProps) {
       {modal === 'export' && <><p>JSONは全イベント・保護枠を保持します。旧版への移行はDB CSVとTT CSVを使用してください（CSVでは保護フラグが失われます）。</p><div className="ttd-actions">{exportsList.map(([k, label]) => <button type="button" key={k} disabled={busy} onClick={() => void download(k)}>{label}</button>)}</div>{supportsVersioning(controller) && <AdvancedExport key={exportPanel ?? 'default'} controller={controller} initialPanel={exportPanel} />}</>}
       {modal === 'settings' && <form onSubmit={async e => { e.preventDefault(); if (await command({ kind: 'settings', venueNames: names, settings }, undefined, modalRevision.current)) close(); }}>
         <fieldset disabled={busy}><legend>会場名</legend>{names.map((n, i) => <label key={i}>会場 {i + 1}<input required value={n} onChange={e => setNames(old => old.map((x, j) => i === j ? e.target.value : x) as [string, string, string])} /></label>)}</fieldset>
-        <fieldset disabled={busy}><legend>出演間隔（分）</legend>{settings.thresholds.map((n, i) => <label key={i}>{i + 1}→{i + 2}<input type="number" required min={0} step={1} value={Number.isFinite(n) ? n : ''} onChange={e => setSettings(old => ({ ...old, thresholds: old.thresholds.map((x, j) => i === j ? e.target.valueAsNumber : x) as [number, number] }))} /></label>)}</fieldset>
+        <fieldset disabled={busy}><legend>出演間隔（分）</legend>{settings.thresholds.map((n, i) => <label key={i}>{i + 1}→{i + 2}<input type="number" required min={0} max={1440} step={1} value={Number.isFinite(n) ? n : ''} onChange={e => setSettings(old => ({ ...old, thresholds: old.thresholds.map((x, j) => i === j ? e.target.valueAsNumber : x) as [number, number] }))} /></label>)}</fieldset>
         <fieldset disabled={busy}><legend>カードタグ表示</legend>{tagKeys.map(k => <label key={k}><input type="checkbox" checked={settings.tagVisibility[k]} onChange={e => setSettings(old => ({ ...old, tagVisibility: { ...old.tagVisibility, [k]: e.target.checked } }))} />{tagNames[k]}</label>)}</fieldset>
         <button type="submit" className="ttd-primary" disabled={busy}>設定を保存</button></form>}
       {modal === 'detail' && (detail ? <><h3>{detail.team.name}</h3><dl className="ttd-details">{values(detail).map((v, i) => <div key={i}><dt>{labels[i]}</dt><dd>{cellValue(v, i, detail)}</dd></div>)}</dl><div className="ttd-actions"><button type="button" disabled={busy || readonly} onClick={async () => { const name = window.prompt('チーム名', detail.team.name); if (name?.trim() && name.trim() !== detail.team.name && await command({ kind: 'renameTeam', entryId: detail.entry.id, name }, 'チーム名を変更しますか？', modalRevision.current)) close(); }}>名称変更</button><button type="button" disabled={busy || readonly} onClick={async () => { if (await command({ kind: 'deleteTeam', entryId: detail.entry.id }, 'このチームと全出演配置を削除しますか？', modalRevision.current)) close(); }}>チーム削除</button></div><p>出演可能会場：{venues.filter(v => detail.entry.eligibleVenueIds.includes(v.id)).map(v => v.name).join('、') || 'なし'}</p>{detail.warnings.map((w, i) => <p className="ttd-warn" key={i}>{w.message}</p>)}<div className="ttd-actions">{detail.appearances.map(a => <button type="button" key={a.slotId} disabled={busy || readonly} onClick={() => { setSelection([{ kind: 'slot', slotId: a.slotId }]); close(); }}>{venues.find(v => v.id === a.venueId)?.name} {clock(a.minute)} を選択</button>)}{venues.filter(v => waiting[v.id]?.includes(detail.entry.id)).map(v => <button type="button" key={v.id} disabled={busy || readonly} onClick={() => { setSelection([{ kind: 'waiting', venueId: v.id, entryId: detail.entry.id }]); close(); }}>{v.name} 待機を選択</button>)}</div></> : <p>チームが見つかりません。</p>)}

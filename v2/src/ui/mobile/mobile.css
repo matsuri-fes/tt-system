@@ -25,13 +25,24 @@
     box-sizing: border-box;
   }
 
-  .ttm-header button,
-  .ttm-tools input,
-  .ttm-tools select,
-  .ttm-save button,
-  .ttm-dialog button:not(.t3-btn-primary):not(.ttm-primary),
-  .ttm-dialog input,
-  .ttm-dialog select {
+  .ttm-surface {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  :where(
+    .ttm-header button,
+    .ttm-tools input,
+    .ttm-tools select,
+    .ttm-save button,
+    .ttm-dialog button:not(.t3-btn-primary),
+    .ttm-dialog input:not([type="checkbox"]),
+    .ttm-dialog select
+  ) {
     font: inherit;
     color: var(--t3-text);
     background: var(--t3-surface);
@@ -39,6 +50,13 @@
     border-radius: var(--tt-radius);
     min-height: 44px;
     padding: 4px 8px;
+  }
+
+  .ttm-dialog input[type="checkbox"] {
+    min-height: 0;
+    width: 18px;
+    height: 18px;
+    accent-color: var(--t3-accent);
   }
 
   .ttm-dialog .t3-btn-primary {
@@ -268,6 +286,7 @@
 
   .ttm-timetable td {
     height: 44px;
+    padding: 0;
     background: var(--tt-surface);
   }
 
@@ -291,8 +310,8 @@
   }
 
   .ttm-shell .ttm-team-cell {
-    padding: 0;
-    min-height: 40px;
+    padding: 2px 3px;
+    min-height: 44px;
   }
 
   .ttm-name {
@@ -361,6 +380,7 @@
     background: var(--tt-special-bg);
     font-size: 11px;
     font-weight: 600;
+    margin: 2px 3px;
     padding: 3px;
     border-radius: 3px;
     overflow-wrap: anywhere;
@@ -375,6 +395,7 @@
   .ttm-filtered-cell {
     color: var(--tt-muted);
     display: block;
+    padding: 2px 3px;
     font-size: 11px;
     text-align: center;
   }
@@ -457,6 +478,7 @@
   .ttm-shell .ttm-nav button[aria-pressed="true"],
   .ttm-shell .ttm-primary:not(:disabled) {
     background: var(--tt-primary-bg);
+    border-color: var(--tt-primary-bg);
     color: var(--tt-primary-text);
   }
 

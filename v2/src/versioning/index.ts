@@ -98,7 +98,7 @@ export async function namedFile(w: Workspace): Promise<ExportFile> {
 export async function reportSource(w: Workspace, snapshot: Snapshot): Promise<ReportSource> {
   const hash = await snapshotHash(w);
   const edition = w.metadata?.checkpoint;
-  return {snapshot: structuredClone(snapshot), stamp: edition && edition.snapshotSha256 === hash
+  return {snapshot: structuredClone(snapshot), stamp: edition && edition.eventId === w.activeId && edition.snapshotSha256 === hash
     ? {kind: 'edition', edition: structuredClone(edition)}
     : {kind: 'draft', createdAt: new Date().toISOString(), sourceRevision: w.revision, snapshotSha256: hash}};
 }
@@ -112,5 +112,9 @@ export function readProfile(): EditorProfile {
 export function saveProfile(p: EditorProfile): void {
   const editorLabel = p.editorLabel.trim(), environmentLabel = p.environmentLabel?.trim();
   assert(str(editorLabel, 60) && optional(environmentLabel, 60), 'Invalid editor profile');
-  localStorage.setItem(profileKey, JSON.stringify({editorLabel, ...(environmentLabel ? {environmentLabel} : {})}));
+  try {
+    localStorage.setItem(profileKey, JSON.stringify({editorLabel, ...(environmentLabel ? {environmentLabel} : {})}));
+  } catch {
+    // Ignore storage quota/privacy restrictions for optional editor profile recall.
+  }
 }
