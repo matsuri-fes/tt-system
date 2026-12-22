@@ -1,11 +1,11 @@
 import {useEffect,useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
+import './ui/tokens.css';
 import type {TTController} from './contract';
 import {initializeController,readLegacyBackup} from './controller';
 import {DesktopView} from './ui/desktop';
 import {MobileView} from './ui/mobile';
 import {errorText} from './ui/shared';
-import './ui/tokens.css';
 const root=createRoot(document.getElementById('root')!);
 const mq=window.matchMedia('(max-width:1023px)');
 const subscribeWidth=(notify:()=>void)=>{mq.addEventListener('change',notify);return ()=>mq.removeEventListener('change',notify);};
