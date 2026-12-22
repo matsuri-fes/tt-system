@@ -145,6 +145,7 @@ export function MobileView({ snapshot, controller }: ViewProps) {
   const scroll = useRef<HTMLElement>(null);
   const positions = useRef<Record<Page, number>>({ tt: 0, teams: 0, waiting: 0, warnings: 0 });
   const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreMenuFocusRef = useRef(false);
   const drawerCloseBtnRef = useRef<HTMLButtonElement>(null);
   const configBtnRef = useRef<HTMLButtonElement>(null);
   const configCloseBtnRef = useRef<HTMLButtonElement>(null);
@@ -152,6 +153,14 @@ export function MobileView({ snapshot, controller }: ViewProps) {
   const setBgInert = useInert<HTMLDivElement>(drawerOpen);
   const setDrawerInert = useInert<HTMLElement>(!drawerOpen);
   const setConfigInert = useInert<HTMLElement>(!configOpen);
+
+  // Restore focus to the menu button after useInert clears inert on .ttm-surface.
+  useEffect(() => {
+    if (!drawerOpen && restoreMenuFocusRef.current) {
+      restoreMenuFocusRef.current = false;
+      menuBtnRef.current?.focus();
+    }
+  }, [drawerOpen]);
 
   const venues = useMemo(() => [...snapshot.event.venues].sort((a, b) => a.order - b.order), [snapshot.event.venues]);
   const [visibleVenueIds, setVisibleVenueIds] = useState<VenueId[]>(() => venues.map(v => v.id));
@@ -199,8 +208,8 @@ export function MobileView({ snapshot, controller }: ViewProps) {
   const manualHref = window.location.pathname.includes("/preview/v2/") ? "../../manual.html" : "../manual.html";
 
   const closeDrawer = (restoreFocus = false) => {
+    if (restoreFocus) restoreMenuFocusRef.current = true;
     setDrawerOpen(false);
-    if (restoreFocus) menuBtnRef.current?.focus();
   };
   const closeConfig = (restoreFocus = false) => {
     setConfigOpen(false);

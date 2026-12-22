@@ -153,6 +153,11 @@
     position: relative;
   }
 
+  .ttd-header .ttd-config-btn:hover:not(.active):not(:disabled) {
+    background: var(--t3-surface-hover);
+    border-color: var(--tt-border-strong);
+  }
+
   .ttd-header .ttd-config-btn svg {
     width: 13px;
     height: 13px;

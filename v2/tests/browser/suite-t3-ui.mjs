@@ -373,25 +373,29 @@ try {
   await runCase('T3-08', 'Critic R2 polish: button styles, form layout, click-move, focus, print AA, mobile 44px/0-hit', async () => {
     // 1. Desktop checks (dark mode is active on page after T3-05)
     await page.setViewportSize({ width: 1440, height: 900 });
+    const normalBtnBg = await page.getByRole('button', { name: '設定', exact: true }).evaluate(el => getComputedStyle(el).backgroundColor);
     const warnBtn = page.getByRole('button', { name: /警告/ });
     const warnStyle = await warnBtn.evaluate(el => ({
       bg: getComputedStyle(el).backgroundColor,
       fg: getComputedStyle(el).color,
       borderColor: getComputedStyle(el).borderColor,
     }));
+    assert.notEqual(warnStyle.bg, normalBtnBg, 'warn button matches normal button bg: ' + warnStyle.bg);
     assert.notEqual(warnStyle.bg, 'rgb(239, 239, 239)', 'warn button lost warning bg');
-    assert.notEqual(warnStyle.bg, 'rgb(24, 24, 27)', 'warn button lost warning bg in dark');
-    assert.notEqual(warnStyle.bg, 'rgb(28, 28, 32)', 'warn button lost warning bg in dark');
 
-    // Config active focus moves into Config close button
+    // Inactive Config hover feedback + active state + focus move into Config close button
     const cfgBtn = page.locator('[data-t3-popover-toggle]');
+    await cfgBtn.hover();
+    await page.waitForTimeout(150);
+    const cfgHoverBg = await cfgBtn.evaluate(el => getComputedStyle(el).backgroundColor);
+    assert.notEqual(cfgHoverBg, normalBtnBg, 'inactive Config hover feedback missing: ' + cfgHoverBg);
     await cfgBtn.click();
     await page.waitForTimeout(200);
     const cfgActive = await cfgBtn.evaluate(el => ({
       bg: getComputedStyle(el).backgroundColor,
       border: getComputedStyle(el).borderColor,
     }));
-    assert(cfgActive.bg.startsWith('rgba(') || cfgActive.bg !== 'rgb(24, 24, 27)', 'active config bg missing: ' + cfgActive.bg);
+    assert(cfgActive.bg !== normalBtnBg && cfgActive.bg.startsWith('rgba('), 'active config bg missing: ' + cfgActive.bg);
     const focusedCfgLabel = await page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
     assert.equal(focusedCfgLabel, 'Config を閉じる', 'focus must move inside floating Config: ' + focusedCfgLabel);
 
@@ -406,22 +410,21 @@ try {
     const targetToggle = page.locator('.ttd-selection button[aria-pressed="true"]');
     await targetToggle.waitFor({ state: 'visible' });
     const targetStyle = await targetToggle.evaluate(el => ({ bg: getComputedStyle(el).backgroundColor, fg: getComputedStyle(el).color }));
-    assert.notEqual(targetStyle.bg, 'rgb(239, 239, 239)', 'targeting toggle lost primary bg');
+    assert(targetStyle.bg !== normalBtnBg && targetStyle.bg !== 'rgb(239, 239, 239)', 'targeting toggle lost primary bg: ' + targetStyle.bg);
     assert.notEqual(targetStyle.bg, targetStyle.fg, 'targeting toggle bg==fg');
     await sampleCard.click();
     await page.waitForTimeout(100);
     assert.equal(await page.locator('.ttd-selection').count(), 0, 're-clicking same card in click-move must clear selection');
 
-    // Unlocked special slot enters move selection in click-move mode
+    // Unlocked special slot MUST exist and enter move selection in click-move mode
     const specialBtn = page.locator('.ttd-tt button.ttd-special[draggable="true"]').first();
-    if (await specialBtn.count()) {
-      await specialBtn.click();
-      await page.waitForTimeout(100);
-      assert.equal(await page.locator('.ttd-selection').count(), 1, 'unlocked special must enter selection in click-move');
-      await specialBtn.click();
-      await page.waitForTimeout(100);
-      assert.equal(await page.locator('.ttd-selection').count(), 0, 're-clicking special must clear selection');
-    }
+    assert((await specialBtn.count()) > 0, 'unlocked special slot must exist in fixture');
+    await specialBtn.click();
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('.ttd-selection').count(), 1, 'unlocked special must enter selection in click-move');
+    await specialBtn.click();
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('.ttd-selection').count(), 0, 're-clicking special must clear selection');
 
     // Restore standard mode
     await cfgBtn.click();
@@ -494,8 +497,8 @@ try {
       };
     });
     await page.emulateMedia({ media: 'screen', colorScheme: 'light' });
-    assert(badgeContrast.success === null || badgeContrast.success >= 4.5, 'print success badge contrast < 4.5: ' + badgeContrast.success);
-    assert(badgeContrast.warn === null || badgeContrast.warn >= 4.5, 'print warn badge contrast < 4.5: ' + badgeContrast.warn);
+    assert(badgeContrast.success !== null && badgeContrast.success >= 4.5, 'print success badge contrast < 4.5: ' + badgeContrast.success);
+    assert(badgeContrast.warn !== null && badgeContrast.warn >= 4.5, 'print warn badge contrast < 4.5: ' + badgeContrast.warn);
 
     // 2. High-density message button single-line & openModal clears stale message
     const hdFixture = path.resolve('tests/browser/fixtures/high-density.json');
@@ -514,14 +517,33 @@ try {
     assert.equal(await page.locator('dialog[open] p[role="alert"], dialog[open] p[role="status"]').count(), 0, 'openModal must clear stale message');
     await page.locator('dialog[open]').getByRole('button', { name: '閉じる' }).first().click();
 
-    // 3. Mobile 390px checks: drawer focus + background inert, TT cell >= 44px, checkbox not stretched, 0-hit above table, ttm-primary shape
-    await mPage.getByRole('button', { name: 'メニューを開く' }).click();
+    // 3. Mobile 390px checks: drawer focus (all 3 close paths) + background inert, TT cell >= 44px, checkbox not stretched, 0-hit above table, ttm-primary shape
+    const menuTrigger = mPage.getByRole('button', { name: 'メニューを開く' });
+    // Path 1: Escape
+    await menuTrigger.click();
     await mPage.waitForTimeout(200);
     assert.equal(await mPage.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'メニューを閉じる', 'mobile drawer focus must move to close btn');
     assert.equal(await mPage.locator('.ttm-surface').evaluate(el => el.hasAttribute('inert')), true, 'mobile bg surface must be inert when drawer open');
     await mPage.keyboard.press('Escape');
     await mPage.waitForTimeout(150);
-    assert.equal(await mPage.locator('.ttm-surface').evaluate(el => el.hasAttribute('inert')), false, 'mobile bg surface inert must clear');
+    assert.equal(await mPage.locator('.ttm-surface').evaluate(el => el.hasAttribute('inert')), false, 'mobile bg surface inert must clear (Esc)');
+    assert.equal(await mPage.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'メニューを開く', 'drawer Escape must restore focus to menu btn');
+
+    // Path 2: Close button
+    await menuTrigger.click();
+    await mPage.waitForTimeout(200);
+    await mPage.getByRole('button', { name: 'メニューを閉じる' }).click();
+    await mPage.waitForTimeout(150);
+    assert.equal(await mPage.locator('.ttm-surface').evaluate(el => el.hasAttribute('inert')), false, 'mobile bg surface inert must clear (close btn)');
+    assert.equal(await mPage.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'メニューを開く', 'drawer close button must restore focus to menu btn');
+
+    // Path 3: Backdrop click
+    await menuTrigger.click();
+    await mPage.waitForTimeout(200);
+    await mPage.locator('.t3-sidebar-backdrop.visible').click({ position: { x: 360, y: 400 } });
+    await mPage.waitForTimeout(150);
+    assert.equal(await mPage.locator('.ttm-surface').evaluate(el => el.hasAttribute('inert')), false, 'mobile bg surface inert must clear (backdrop)');
+    assert.equal(await mPage.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'メニューを開く', 'drawer backdrop click must restore focus to menu btn');
 
     await mPage.getByRole('button', { name: '表示コントロール' }).click();
     await mPage.waitForTimeout(200);

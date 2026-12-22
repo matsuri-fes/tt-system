@@ -4,6 +4,7 @@ import 'fake-indexeddb/auto';
 import {initializeController} from '../../src/controller';
 import {MemoryRepository,openRepository} from '../../src/persistence';
 import {newEvent,newWorkspace,validate} from '../../src/domain';
+import {errorText} from '../../src/ui/shared';
 const bytes=(s:string)=>new TextEncoder().encode(s);
 async function db(){const repo=new MemoryRepository();const c=await initializeController(repo);const p=await c.previewImport('db-csv',bytes('name,sub,parade,memberCount\nSynthetic A,参加,参加,3\nSynthetic B,不参加,参加しない,5'),0);assert.equal(p.valid,true);assert.deepEqual(await c.commitPreview(p.token,0),{ok:true});return {repo,c};}
 test('preview, stale revision, failed save, retry, undo and redo',async()=>{const {c,repo}=await db();let s=c.getSnapshot();const venue=s.event.venues[0].id;const p=await c.previewCommand({kind:'move',sources:[{kind:'waiting',venueId:venue,entryId:s.waiting[venue][0]}],destination:{kind:'slot',slotId:s.slots[0].id}},s.revision);assert.equal(p.valid,true);repo.fail=true;assert.equal((await c.commitPreview(p.token,s.revision)).ok,false);assert.equal(c.getSnapshot().revision,s.revision);assert.equal(c.getSnapshot().saveStatus,'error');repo.fail=false;assert.equal((await c.retrySave()).ok,true);assert.equal(c.getSnapshot().slots[0].occupancy.kind,'entry');assert.equal((await c.commitPreview(p.token,s.revision)).ok,false);assert.equal((await c.undo(2)).ok,true);assert.equal(c.getSnapshot().slots[0].occupancy.kind,'empty');assert.equal((await c.redo(3)).ok,true);});
@@ -48,6 +49,7 @@ test('rejects prototype-key IDs, null collection items, non-object tagVisibility
   assert.throws(()=>validate(nullTeam),/Invalid collections/);
   assert.throws(()=>applyCommand(base,{kind:'move',sources:[{kind:'waiting',venueId:'constructor',entryId:'x'}],destination:{kind:'waiting',venueId:'constructor'}}),/Unknown venue/);
   assert.throws(()=>applyCommand(base,{kind:'settings',venueNames:['メイン','メイン ','パレ'],settings:base.events[0].event.settings}),/Duplicate or invalid venue name/);
+  assert.equal(errorText(new Error('Duplicate or invalid venue name')),'会場名が空欄、または重複しています。');
   const trimmed=applyCommand(base,{kind:'settings',venueNames:[' メイン ',' サブ ',' パレ '],settings:base.events[0].event.settings});
   assert.deepEqual(active(trimmed).event.venues.map(v=>v.name),['メイン','サブ','パレ']);
   const legacyRaw=JSON.parse(fixture('tt-system_backup.json').toString('utf8').replace(/^\uFEFF/,''));
