@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import 'fake-indexeddb/auto';
-import {initializeController} from '../../src/controller';
+import {createController,initializeController} from '../../src/controller';
 import {MemoryRepository,openRepository} from '../../src/persistence';
 import {newEvent,newWorkspace,validate} from '../../src/domain';
 import {errorText} from '../../src/ui/shared';
@@ -55,4 +55,118 @@ test('rejects prototype-key IDs, null collection items, non-object tagVisibility
   const legacyRaw=JSON.parse(fixture('tt-system_backup.json').toString('utf8').replace(/^\uFEFF/,''));
   legacyRaw.settings.tagVisibility='abc';
   assert.throws(()=>migrate(legacyRaw),/Invalid tag settings/);
+});
+
+test('derive preserves first-match team lookup, stable sort for simultaneous appearances, and own waiting descriptors',()=>{
+  const w=newWorkspace();
+  const d=active(w);
+  const [v0,v1,v2]=d.event.venues;
+  d.teams=[
+    {id:'team-dup',name:'First Team',region:'関西'},
+    {id:'team-dup',name:'Second Team',region:'関東'},
+  ];
+  d.entries=[
+    {id:'entry-1',eventId:d.event.id,teamId:'team-dup',block:'A',memberCount:10,mainJudging:'',parade:'参加',sub:'参加',eligibleVenueIds:[v0.id,v1.id,v2.id],note:'',remarks:''},
+  ];
+  // Place entry-1 at the exact same minute (600) across v2, v0, v1 in reverse/non-order to verify stable sort follows d.slots order.
+  d.slots=[
+    {id:v2.id+':600',venueId:v2.id,minute:600,occupancy:{kind:'entry',entryId:'entry-1'}},
+    {id:v0.id+':600',venueId:v0.id,minute:600,occupancy:{kind:'entry',entryId:'entry-1'}},
+    {id:v1.id+':600',venueId:v1.id,minute:600,occupancy:{kind:'entry',entryId:'entry-1'}},
+  ];
+  const res=derive(d);
+  assert.equal(res.entries[0].team.name,'First Team');
+  assert.deepEqual(res.entries[0].appearances.map(a=>a.slotId),[v2.id+':600',v0.id+':600',v1.id+':600']);
+  assert.deepEqual(res.entries[0].intervals,[0,0]);
+  assert.deepEqual(res.warnings,[
+    {code:'short-interval-1',entryId:'entry-1',slotIds:[v2.id+':600',v0.id+':600'],message:'出演間隔 0 分',severity:'warning'},
+    {code:'short-interval-2',entryId:'entry-1',slotIds:[v0.id+':600',v1.id+':600'],message:'出演間隔 0 分',severity:'warning'},
+  ]);
+  for(const v of d.event.venues){
+    assert.deepEqual(Object.getOwnPropertyDescriptor(res.waiting,v.id),{value:[],enumerable:true,configurable:true,writable:true});
+  }
+  // Prototype-safety check for Object.defineProperty on waiting even when derive() is called directly with '__proto__'.
+  const protoEvent=structuredClone(d);
+  protoEvent.event.venues[0].id='__proto__';
+  protoEvent.entries[0].eligibleVenueIds=['__proto__'];
+  protoEvent.slots=[];
+  const protoRes=derive(protoEvent);
+  assert.equal(Object.getPrototypeOf(protoRes.waiting),Object.prototype);
+  assert.equal(Object.prototype.hasOwnProperty.call(protoRes.waiting,'__proto__'),true);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(protoRes.waiting,'__proto__')?.value,['entry-1']);
+});
+
+test('preview warning diff ignores external snapshot.warnings mutation and matches reference derive/filter on high-density fixture',async()=>{
+  const {c}=await db();
+  let s=c.getSnapshot();
+  const [v0,v1]=s.event.venues;
+  const [entryA,entryB]=s.waiting[v0.id];
+  const slot=(vid:string,min:number)=>s.slots.find(x=>x.venueId===vid&&x.minute===min)!.id;
+  async function commitMove(entryId:string,vid:string,min:number){
+    const rev=c.getSnapshot().revision;
+    const p=await c.previewCommand({kind:'move',sources:[{kind:'waiting',venueId:vid,entryId}],destination:{kind:'slot',slotId:slot(vid,min)}},rev);
+    assert.equal(p.valid,true);
+    assert.deepEqual(await c.commitPreview(p.token,rev),{ok:true});
+    return p;
+  }
+  // Create an existing short-interval warning for entryA (9:00 Main, 9:10 Sub => 10 min).
+  await commitMove(entryA,v0.id,540);
+  const pA=await commitMove(entryA,v1.id,550);
+  assert.equal(pA.warnings.length,1);
+  assert.equal(pA.warnings[0].entryId,entryA);
+
+  // Mutate snapshot.warnings externally; preview() must still derive from current workspace rather than snapshot.warnings.
+  c.getSnapshot().warnings.length=0;
+  c.getSnapshot().warnings.push({code:'fake',message:'tampered',severity:'warning'});
+
+  // Moving entryB to Main 9:05 does not add a warning; entryA's pre-existing warning must NOT reappear as new.
+  const revNoNew=c.getSnapshot().revision;
+  const pNoNew=await c.previewCommand({kind:'move',sources:[{kind:'waiting',venueId:v0.id,entryId:entryB}],destination:{kind:'slot',slotId:slot(v0.id,545)}},revNoNew);
+  assert.equal(pNoNew.valid,true);
+  assert.deepEqual(pNoNew.warnings,[]);
+
+  // Moving entryA's Sub slot from 9:10 to 9:15 changes its warning (15 min) so only the updated warning is emitted.
+  const pUpdated=await c.previewCommand({kind:'move',sources:[{kind:'slot',slotId:slot(v1.id,550)}],destination:{kind:'slot',slotId:slot(v1.id,555)}},revNoNew);
+  assert.equal(pUpdated.valid,true);
+  assert.equal(pUpdated.warnings.length,1);
+  assert.equal(pUpdated.warnings[0].message,'出演間隔 15 分');
+
+  // Moving entryA's Sub slot to 12:00 clears all warnings (nextWarnings.length === 0 fast path).
+  const pCleared=await c.previewCommand({kind:'move',sources:[{kind:'slot',slotId:slot(v1.id,550)}],destination:{kind:'slot',slotId:slot(v1.id,720)}},revNoNew);
+  assert.equal(pCleared.valid,true);
+  assert.deepEqual(pCleared.warnings,[]);
+
+  // Exact parity against reference O(N*S) derive and O(W*N*S) warning diff on high-density fixture (28w & 74w).
+  const hdRaw=JSON.parse(readFileSync(new URL('../browser/fixtures/high-density.json',import.meta.url),'utf8'));
+  const hdBase=migrate(hdRaw);
+  const referenceDerive=(d:ReturnType<typeof active>)=>{
+    const waiting:Record<string,string[]>={};
+    const warnings:Array<{code:string;entryId?:string;slotIds?:string[];message:string;severity:'warning'|'error'}>=[];
+    const entries=d.entries.map(entry=>{
+      const team=d.teams.find(t=>t.id===entry.teamId)!;
+      const appearances=d.slots.filter(sl=>sl.occupancy.kind==='entry'&&sl.occupancy.entryId===entry.id).map(sl=>({venueId:sl.venueId,slotId:sl.id,minute:sl.minute})).sort((a,b)=>a.minute-b.minute);
+      const intervals=[0,1].map(i=>appearances[i+1]?appearances[i+1].minute-appearances[i].minute:null);
+      const own:typeof warnings=[];
+      intervals.forEach((n,i)=>{if(n!==null&&n<d.event.settings.thresholds[i])own.push({code:'short-interval-'+(i+1),entryId:entry.id,slotIds:[appearances[i].slotId,appearances[i+1].slotId],message:'出演間隔 '+n+' 分',severity:'warning'});});
+      warnings.push(...own);
+      return {entry,team,appearances,intervals,warnings:own};
+    });
+    for(const v of d.event.venues)Object.defineProperty(waiting,v.id,{value:entries.filter(e=>e.entry.eligibleVenueIds.includes(v.id)&&!e.appearances.some(a=>a.venueId===v.id)).map(e=>e.entry.id),enumerable:true,configurable:true,writable:true});
+    return {entries,waiting,warnings};
+  };
+  for(const th of [[60,60],[240,240]] as Array<[number,number]>){
+    const w=structuredClone(hdBase);
+    active(w).event.settings.thresholds=th;
+    assert.deepEqual(derive(active(w)),referenceDerive(active(w)));
+    const ctrl=createController(new MemoryRepository(),w);
+    const snap=ctrl.getSnapshot();
+    const vid=snap.event.venues.find(v=>snap.waiting[v.id].length>0)!.id;
+    const emptySlot=snap.slots.find(sl=>sl.venueId===vid&&sl.occupancy.kind==='empty')!;
+    const cmd={kind:'move' as const,sources:[{kind:'waiting' as const,venueId:vid,entryId:snap.waiting[vid][0]}],destination:{kind:'slot' as const,slotId:emptySlot.id}};
+    const p=await ctrl.previewCommand(cmd,snap.revision);
+    assert.equal(p.valid,true);
+    const nextW=applyCommand(w,cmd);
+    const expectedWarnings=referenceDerive(active(nextW)).warnings.filter(nw=>!referenceDerive(active(w)).warnings.some(old=>old.code===nw.code&&old.entryId===nw.entryId&&old.message===nw.message&&JSON.stringify(old.slotIds)===JSON.stringify(nw.slotIds)));
+    assert.deepEqual(p.warnings,expectedWarnings);
+  }
 });

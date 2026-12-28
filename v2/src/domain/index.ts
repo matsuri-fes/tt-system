@@ -24,7 +24,35 @@ const safeId=(v:unknown):v is string=>nonempty(v)&&!unsafeKey.has(v);
 function unique(xs:string[],label:string){requireThat(xs.every(nonempty)&&new Set(xs).size===xs.length,'Duplicate or invalid '+label);}
 function uniqueIds(xs:string[],label:string){requireThat(xs.every(safeId)&&new Set(xs).size===xs.length,'Duplicate or invalid '+label);}
 export function validate(w:Workspace){requireThat(isPlainObj(w)&&w.schemaVersion===2&&integer(w.revision)&&Array.isArray(w.events)&&w.events.length>0&&w.events.every(d=>isPlainObj(d)&&isPlainObj(d.event)),'Invalid workspace');uniqueIds(w.events.map(d=>d.event.id),'event ID');active(w);const ids:string[]=[];for(const d of w.events){const {event,teams,entries,slots}=d;requireThat(nonempty(event.name)&&Array.isArray(event.venues)&&event.venues.length===3&&event.venues.every((v,i)=>isPlainObj(v)&&v.order===i&&safeId(v.id)&&nonempty(v.name)),'Invalid venues');validateSettings(event.settings);unique(event.venues.map(v=>v.name.trim()),'venue name');requireThat(Array.isArray(teams)&&Array.isArray(entries)&&Array.isArray(slots)&&teams.every(isPlainObj)&&entries.every(isPlainObj)&&slots.every(isPlainObj),'Invalid collections');ids.push(event.id,...event.venues.map(v=>v.id),...teams.map(t=>t.id),...entries.map(e=>e.id),...slots.map(s=>s.id));requireThat(teams.every(t=>safeId(t.id)&&nonempty(t.name)&&textValue(t.region)),'Invalid team');unique(teams.map(t=>t.name.trim()),'team name');requireThat(entries.every(e=>safeId(e.id)&&safeId(e.teamId)),'Invalid entry');unique(entries.map(e=>e.teamId),'team entry');requireThat(entries.length===teams.length,'Missing entry');const venues=new Set(event.venues.map(v=>v.id));for(const e of entries){requireThat(e.eventId===event.id&&teams.some(t=>t.id===e.teamId)&&integer(e.memberCount)&&[e.block,e.mainJudging,e.parade,e.sub,e.note,e.remarks].every(textValue)&&Array.isArray(e.eligibleVenueIds)&&e.eligibleVenueIds.every(v=>venues.has(v))&&new Set(e.eligibleVenueIds).size===e.eligibleVenueIds.length,'Invalid entry');}const coords=new Set<string>(), placed=new Set<string>();for(const s of slots){requireThat(safeId(s.id)&&venues.has(s.venueId)&&integer(s.minute,event.settings.startMinute,event.settings.endMinute)&&!coords.has(slotId(s.venueId,s.minute)),'Invalid slot');coords.add(slotId(s.venueId,s.minute));const o=s.occupancy;requireThat(isPlainObj(o)&&['empty','special','entry'].includes(o.kind),'Invalid occupancy');if(o.kind==='special')requireThat(nonempty(o.label)&&typeof o.locked==='boolean','Invalid special');if(o.kind==='entry'){const e=entries.find(e=>e.id===o.entryId);const k=s.venueId+':'+o.entryId;requireThat(e?.eligibleVenueIds.includes(s.venueId)&&!placed.has(k),'Invalid or duplicate placement');placed.add(k);}}requireThat(slots.length>0&&[...new Set(slots.map(s=>s.minute))].every(m=>event.venues.every(v=>coords.has(slotId(v.id,m)))),'Incomplete grid');}uniqueIds(ids,'global ID');if(Object.prototype.hasOwnProperty.call(w,'metadata'))validateMetadata(w.metadata);return w;}
-export function derive(d:EventData){const waiting:Snapshot['waiting']={};const warnings:Warning[]=[];const entries:EntryView[]=d.entries.map(entry=>{const team=d.teams.find(t=>t.id===entry.teamId)!;const appearances=d.slots.filter(s=>s.occupancy.kind==='entry'&&s.occupancy.entryId===entry.id).map(s=>({venueId:s.venueId,slotId:s.id,minute:s.minute})).sort((a,b)=>a.minute-b.minute);const intervals=[0,1].map(i=>appearances[i+1]?appearances[i+1].minute-appearances[i].minute:null);const own:Warning[]=[];intervals.forEach((n,i)=>{if(n!==null&&n<d.event.settings.thresholds[i])own.push({code:'short-interval-'+(i+1),entryId:entry.id,slotIds:[appearances[i].slotId,appearances[i+1].slotId],message:'出演間隔 '+n+' 分',severity:'warning'});});warnings.push(...own);return {entry,team,appearances,intervals,warnings:own};});for(const v of d.event.venues)Object.defineProperty(waiting,v.id,{value:entries.filter(e=>e.entry.eligibleVenueIds.includes(v.id)&&!e.appearances.some(a=>a.venueId===v.id)).map(e=>e.entry.id),enumerable:true,configurable:true,writable:true});return {entries,waiting,warnings};}
+export function derive(d:EventData){
+  const waiting:Snapshot['waiting']={};
+  const warnings:Warning[]=[];
+  const teamById=new Map<string,Team>();
+  for(const t of d.teams){if(!teamById.has(t.id))teamById.set(t.id,t);}
+  const appearancesByEntry=new Map<string,EntryView['appearances']>();
+  for(const s of d.slots){
+    if(s.occupancy.kind==='entry'){
+      let list=appearancesByEntry.get(s.occupancy.entryId);
+      if(!list){list=[];appearancesByEntry.set(s.occupancy.entryId,list);}
+      list.push({venueId:s.venueId,slotId:s.id,minute:s.minute});
+    }
+  }
+  const entries:EntryView[]=d.entries.map(entry=>{
+    const team=teamById.get(entry.teamId)!;
+    const raw=appearancesByEntry.get(entry.id);
+    const appearances=raw?raw.slice():[];
+    if(appearances.length>1)appearances.sort((a,b)=>a.minute-b.minute);
+    const intervals=[0,1].map(i=>appearances[i+1]?appearances[i+1].minute-appearances[i].minute:null);
+    const own:Warning[]=[];
+    intervals.forEach((n,i)=>{
+      if(n!==null&&n<d.event.settings.thresholds[i])own.push({code:'short-interval-'+(i+1),entryId:entry.id,slotIds:[appearances[i].slotId,appearances[i+1].slotId],message:'出演間隔 '+n+' 分',severity:'warning'});
+    });
+    if(own.length>0)warnings.push(...own);
+    return {entry,team,appearances,intervals,warnings:own};
+  });
+  for(const v of d.event.venues)Object.defineProperty(waiting,v.id,{value:entries.filter(e=>e.entry.eligibleVenueIds.includes(v.id)&&!e.appearances.some(a=>a.venueId===v.id)).map(e=>e.entry.id),enumerable:true,configurable:true,writable:true});
+  return {entries,waiting,warnings};
+}
 export function applyCommand(w:Workspace,c:Command):Workspace{const n=clone(w),d=active(n);const get=(key:string)=>{const s=d.slots.find(s=>s.id===key);requireThat(s,'Unknown slot');return s;};const empty=():Occupancy=>({kind:'empty'});const unlocked=(s:Slot)=>s.occupancy.kind!=='special'||!s.occupancy.locked;
 switch(c.kind){
 case 'clearEvent':{d.teams=[];d.entries=[];d.event.settings=defaultSettings();d.event.venues.forEach((v,i)=>v.name=['メイン','サブ','パレ'][i]);d.slots=grid(d.event);break;}
