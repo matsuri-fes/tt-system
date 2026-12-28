@@ -78,18 +78,120 @@ export async function revision(page) {
 }
 export const teamsText = page => page.locator('body').innerText().then(t => (t.match(/\d+ \/ \d+/) || [''])[0]);
 
+const APP_READY_SELECTOR = '.ttd-shell, .ttm-shell, main[role="alert"], #btn-import';
+export async function waitAppReady(page) {
+  await page.locator(APP_READY_SELECTOR).first().waitFor({ state: 'visible' });
+  await page.waitForFunction(() => document.readyState === 'complete');
+}
+export async function gotoApp(page, url = BASE) {
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await waitAppReady(page);
+}
+export async function reloadApp(page) {
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitAppReady(page);
+}
+
+export async function waitForSettled(page) {
+  await page.waitForFunction(() => {
+    const shell = document.querySelector('.ttd-shell');
+    if (shell && shell.getAttribute('aria-busy') === 'true') return false;
+    const footer = document.querySelector('footer.ttd-status');
+    if (footer && footer.textContent?.includes('保存中')) return false;
+    return true;
+  });
+}
+export async function waitForIdleFrame(page) {
+  await waitForSettled(page);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await waitForSettled(page);
+}
+export async function alertText(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll('[role="alert"]')]
+      .map(el => el.textContent?.trim() || '')
+      .filter(Boolean)
+      .join('\n')
+  );
+}
+export async function waitForRevisionAdvance(page, prevRev) {
+  await page.waitForFunction((r0) => {
+    const shell = document.querySelector('.ttd-shell');
+    if (shell && shell.getAttribute('aria-busy') === 'true') return false;
+    const footer = document.querySelector('footer.ttd-status');
+    if (!footer || footer.textContent?.includes('保存中')) return false;
+    const m = footer.textContent?.match(/revision (\d+)/);
+    return m ? Number(m[1]) > r0 : false;
+  }, prevRev);
+}
+export async function waitForCommandOutcome(page, prevRev, prevAlert = '') {
+  await page.waitForFunction(({ r0, a0 }) => {
+    const shell = document.querySelector('.ttd-shell');
+    if (shell && shell.getAttribute('aria-busy') === 'true') return false;
+    const footer = document.querySelector('footer.ttd-status');
+    if (footer && footer.textContent?.includes('保存中')) return false;
+    const m = footer?.textContent?.match(/revision (\d+)/);
+    if (m && Number(m[1]) > r0) return true;
+    if (footer && /保存エラー|未保存|再読込/.test(footer.textContent || '')) return true;
+    const alerts = [...document.querySelectorAll('[role="alert"]')]
+      .map(el => el.textContent?.trim() || '')
+      .filter(Boolean)
+      .join('\n');
+    return Boolean(alerts && alerts !== a0);
+  }, { r0: prevRev, a0: prevAlert });
+}
+
 export async function importJson(page, fixture = FIXTURE) {
   // Desktop: choosing a JSON file asks via native confirm (scope/counts),
-  // then imports and closes the dialog. Mobile: in-dialog preview with a
-  // 「確認して読み込む」 button, and the dialog stays open afterwards.
+  // then imports and closes the dialog (or stays open with role="alert" on error).
+  // Mobile: in-dialog preview with a 「確認して読み込む」 button (or role="alert" on error),
+  // and the dialog stays open afterwards until 「閉じる」 is clicked.
   // The harness auto-accepts native confirms via launch().
+  const isMobile = (await page.locator('.ttm-shell').count()) > 0;
   await page.getByRole('button', { name: '読込' }).click();
-  await page.locator('dialog input[type=file][accept*="json"]').setInputFiles(fixture);
-  await page.waitForTimeout(700);
-  const confirmBtn = page.getByRole('button', { name: /確認して読み込む/ });
-  if (await confirmBtn.count()) { await confirmBtn.click(); await page.waitForTimeout(700); }
-  const closeBtn = page.locator('dialog[open]').getByRole('button', { name: '閉じる' });
-  if (await closeBtn.count()) { await closeBtn.click().catch(() => {}); await page.waitForTimeout(300); }
+  const dlg = page.locator('dialog[open]');
+  const fileInput = dlg.locator('input[type=file][accept*="json"]');
+  await fileInput.waitFor({ state: 'visible' });
+  await fileInput.setInputFiles(fixture);
+  if (isMobile) {
+    await page.waitForFunction(() => {
+      const d = document.querySelector('dialog[open]');
+      if (!d) return true;
+      const statuses = [...d.querySelectorAll('[role="status"]')].map(el => el.textContent || '');
+      if (statuses.some(t => t.includes('処理中'))) return false;
+      const confirm = [...d.querySelectorAll('button')].find(b => /確認して読み込む/.test(b.textContent || ''));
+      if (confirm && !confirm.disabled) return true;
+      return Boolean(d.querySelector('[role="alert"]')?.textContent?.trim());
+    });
+    const confirmBtn = dlg.getByRole('button', { name: /確認して読み込む/ });
+    if ((await confirmBtn.count()) && (await confirmBtn.isEnabled())) {
+      await confirmBtn.click();
+      await page.waitForFunction(() => {
+        const d = document.querySelector('dialog[open]');
+        if (!d) return true;
+        const statuses = [...d.querySelectorAll('[role="status"]')].map(el => el.textContent || '');
+        if (statuses.some(t => t.includes('処理中'))) return false;
+        if (statuses.some(t => t.includes('読み込みが完了しました'))) return true;
+        return Boolean(d.querySelector('[role="alert"]')?.textContent?.trim());
+      });
+    }
+  } else {
+    await page.waitForFunction(() => {
+      const shell = document.querySelector('.ttd-shell');
+      if (!shell || shell.getAttribute('aria-busy') === 'true') return false;
+      const d = document.querySelector('dialog[open]');
+      if (!d) {
+        const footer = document.querySelector('footer.ttd-status');
+        return !footer || !footer.textContent?.includes('保存中');
+      }
+      return Boolean(d.querySelector('[role="alert"]')?.textContent?.trim());
+    });
+  }
+  const closeBtn = dlg.getByRole('button', { name: '閉じる' });
+  if (await closeBtn.count()) {
+    await closeBtn.click().catch(() => {});
+    await dlg.waitFor({ state: 'hidden' }).catch(() => {});
+  }
 }
 
 export function rowAt(page, time) {
@@ -112,7 +214,9 @@ export async function waitingCount(page, venueName) {
 }
 export const waitingCard = (page, venueName, team) => waitingSection(page, venueName).locator('button', { hasText: team }).first();
 
-export async function html5Drag(page, src, dst) {
+export async function html5Drag(page, src, dst, opts = {}) {
+  const prevRev = opts.expectNoOp ? -1 : await revision(page);
+  const prevAlert = opts.expectNoOp ? '' : await alertText(page);
   const dt = await page.evaluateHandle(() => {
     const d = new DataTransfer();
     d.setData = () => {}; d.getData = () => '';
@@ -125,38 +229,65 @@ export async function html5Drag(page, src, dst) {
   await dst.dispatchEvent('drop', { dataTransfer: dt });
   await handle.dispatchEvent('dragend', { dataTransfer: dt });
   await handle.dispose();
-  await page.waitForTimeout(350);
+  if (opts.expectNoOp) {
+    await waitForIdleFrame(page);
+  } else {
+    await waitForCommandOutcome(page, prevRev, prevAlert);
+  }
 }
 
 // Click-move (current UI): click source to select, press 「移動先を選択」
 // in the selection bar to enter targeting mode, then click destination.
-export async function clickMove(page, srcLocator, dstLocator) {
+export async function clickMove(page, srcLocator, dstLocator, opts = {}) {
   await srcLocator.click();
-  await page.waitForTimeout(250);
-  await page.getByRole('button', { name: '移動先を選択' }).click();
-  await page.waitForTimeout(250);
+  const moveBtn = page.getByRole('button', { name: '移動先を選択' });
+  await moveBtn.waitFor({ state: 'visible' });
+  await moveBtn.click();
+  await page.locator('.ttd-selection button[aria-pressed="true"]').waitFor({ state: 'visible' });
+  const prevRev = opts.expectNoOp ? -1 : await revision(page);
+  const prevAlert = opts.expectNoOp ? '' : await alertText(page);
   await dstLocator.click();
-  await page.waitForTimeout(450);
+  if (opts.expectNoOp) {
+    await waitForIdleFrame(page);
+  } else {
+    await waitForCommandOutcome(page, prevRev, prevAlert);
+  }
 }
-export async function returnToWaiting(page, venueName) {
-  await page.getByRole('button', { name: '移動先を選択' }).click();
-  await page.waitForTimeout(250);
-  await waitingSection(page, venueName).getByRole('button', { name: 'ここへ戻す' }).click();
-  await page.waitForTimeout(450);
+export async function returnToWaiting(page, venueName, opts = {}) {
+  const moveBtn = page.getByRole('button', { name: '移動先を選択' });
+  await moveBtn.waitFor({ state: 'visible' });
+  await moveBtn.click();
+  const returnBtn = waitingSection(page, venueName).getByRole('button', { name: 'ここへ戻す' });
+  await returnBtn.waitFor({ state: 'visible' });
+  const prevRev = opts.expectNoOp ? -1 : await revision(page);
+  const prevAlert = opts.expectNoOp ? '' : await alertText(page);
+  await returnBtn.click();
+  if (opts.expectNoOp) {
+    await waitForIdleFrame(page);
+  } else {
+    await waitForCommandOutcome(page, prevRev, prevAlert);
+  }
 }
 
 export async function openWarnings(page) {
   await page.getByRole('button', { name: /警告/ }).click({ force: true });
-  await page.waitForTimeout(300);
-  const dlg = page.locator('dialog, [role=dialog]').last();
+  const dlg = page.locator('dialog[open], [role=dialog]').last();
+  await dlg.waitFor({ state: 'visible' });
   const text = await dlg.innerText();
   return { dlg, text };
 }
 export async function closeDialog(page) {
+  const openDlg = page.locator('dialog[open], [role=dialog]');
+  if ((await openDlg.count()) === 0) return;
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(200);
-  const btn = page.locator('dialog button, [role=dialog] button').filter({ hasText: /閉じる|キャンセル/ }).first();
-  if (await btn.count()) { await btn.click().catch(() => {}); await page.waitForTimeout(200); }
+  const closedByEsc = await openDlg.first().waitFor({ state: 'hidden', timeout: 500 }).then(() => true).catch(() => false);
+  if (!closedByEsc) {
+    const btn = page.locator('dialog[open] button, [role=dialog] button').filter({ hasText: /閉じる|キャンセル/ }).first();
+    if (await btn.count()) {
+      await btn.click().catch(() => {});
+      await openDlg.first().waitFor({ state: 'hidden' }).catch(() => {});
+    }
+  }
 }
 
 export async function runCase(id, name, fn, page) {

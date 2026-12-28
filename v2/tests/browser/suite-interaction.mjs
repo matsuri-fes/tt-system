@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { launch, finish, runCase, importJson, BASE, cardIn, emptyBtn, teamsText, snapshotUI, revision, tempFile, closeDialog, assertRoundtrip } from './suite-lib.mjs';
+import { launch, finish, runCase, importJson, gotoApp, BASE, cardIn, emptyBtn, teamsText, snapshotUI, revision, tempFile, closeDialog, assertRoundtrip } from './suite-lib.mjs';
 const fixture = fileURLToPath(new URL('./fixtures/high-density.json', import.meta.url));
 const expected = JSON.parse(await readFile(fixture, 'utf8'));
 try {
   const { page, browser } = await launch();
-  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await gotoApp(page, BASE);
   await importJson(page, fixture);
   const run = (id, name, fn) => runCase(id, name, fn, page);
   await run('HD-01', '80 teams and all three venues loaded', async () => {
@@ -45,7 +45,7 @@ try {
       const other = await ctx.newPage();
       other.on('dialog', async d => { await d.accept(); });
       other.setDefaultTimeout(9000);
-      await other.goto(BASE, {waitUntil:'networkidle'});
+      await gotoApp(other, BASE);
       await importJson(other,p);
       await assertRoundtrip(page, other);
     } finally { await ctx.close(); }
