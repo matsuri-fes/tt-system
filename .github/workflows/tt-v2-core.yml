@@ -23,9 +23,38 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run test:legacy
-      - name: Install pinned Chromium
-        run: npx --no-install playwright-core install --with-deps chromium
+      - name: Resolve Playwright version
+        id: playwright-version
+        run: |
+          ver="$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")"
+          test -n "$ver" && test "$ver" != "undefined"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright headless shell
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-shell-${{ steps.playwright-version.outputs.version }}
+      - name: Install pinned Chromium headless shell
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx --no-install playwright-core install --only-shell chromium
         timeout-minutes: 8
+      - name: Cache minimal Japanese font
+        id: jp-font-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/fonts
+          key: ${{ runner.os }}-ipafont-gothic-ipag-v1
+      - name: Install minimal Japanese font
+        if: steps.jp-font-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-ipafont-gothic
+          mkdir -p ~/.local/share/fonts
+          cp /usr/share/fonts/opentype/ipafont-gothic/ipag.ttf ~/.local/share/fonts/
+      - name: Refresh Japanese font cache
+        run: fc-cache -f ~/.local/share/fonts
       - name: Browser regression
         run: npm run test:browser
         timeout-minutes: 14
