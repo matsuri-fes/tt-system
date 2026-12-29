@@ -1,4 +1,4 @@
-import type {Command,ExportKind,ImportKind,Preview,Result,Snapshot,VersionController} from '../contract';
+import type {Command,ExportKind,ImportKind,Preview,Result,Snapshot,VersionController,Warning} from '../contract';
 import {active,applyCommand,clone,derive,id,newWorkspace,validate,type Workspace} from '../domain';
 import {exportData,importData,migrate} from '../io';
 import {openRepository,type Repository} from '../persistence';
@@ -6,6 +6,7 @@ import {createMetadata,editionFilename,namedFile,nextSequence,normalizeInput,rea
 import type {EditionInput,EditionMetadata} from '../version-report-contract';
 const error=(e:unknown)=>e instanceof Error?e.message:String(e);
 const fail=(e:unknown):Result=>({ok:false,error:error(e)});
+const warningKey=(w:Warning)=>{const slotIds=JSON.stringify(w.slotIds);return JSON.stringify([w.code,w.entryId===undefined?0:[w.entryId],w.message,slotIds===undefined?0:[slotIds]]);};
 type Pending={next:Workspace;undo:Workspace[];redo:Workspace[]};
 export function createController(repository:Repository,initial:Workspace,recoveryNotice?:string):VersionController {
 let current=clone(validate(initial)),undoStack:Workspace[]=[],redoStack:Workspace[]=[],status:Snapshot['saveStatus']='saved',saveError:string|undefined,pending:Pending|undefined,busy=false;
@@ -15,7 +16,25 @@ function makeSnapshot():Snapshot{const d=active(current);return clone({schemaVer
 let snapshot=makeSnapshot();
 function publish(){snapshot=makeSnapshot();for(const f of listeners){try{f();}catch(e){console.error(e);}}}
 function check(revision:number){if(busy||pending)throw Error('Save pending; retry before editing');if(revision!==current.revision)throw Error('Stale revision');}
-function preview(revision:number,work:()=>{next:Workspace;notes:string[];resetHistory?:boolean}):Preview{const token=id();try{check(revision);const {next,notes,resetHistory=false}=work();validate(next);previews.clear();previews.set(token,{revision,next,resetHistory});return {token,revision,valid:true,warnings:[...derive(active(next)).warnings.filter(w=>!derive(active(current)).warnings.some(old=>old.code===w.code&&old.entryId===w.entryId&&old.message===w.message&&JSON.stringify(old.slotIds)===JSON.stringify(w.slotIds))),...notes.filter(message=>message.startsWith('要確認')||message.startsWith('DB未一致')).map(message=>({code:'import-review',message,severity:'warning' as const}))],changes:notes};}catch(e){return {token,revision,valid:false,warnings:[{code:'invalid',message:error(e),severity:'error'}],changes:[]};}}
+function preview(revision:number,work:()=>{next:Workspace;notes:string[];resetHistory?:boolean}):Preview{
+  const token=id();
+  try{
+    check(revision);
+    const {next,notes,resetHistory=false}=work();
+    validate(next);
+    previews.clear();
+    previews.set(token,{revision,next,resetHistory});
+    const nextWarnings=derive(active(next)).warnings;
+    let addedWarnings=nextWarnings;
+    if(nextWarnings.length>0){
+      const currentKeys=new Set(derive(active(current)).warnings.map(warningKey));
+      addedWarnings=nextWarnings.filter(w=>!currentKeys.has(warningKey(w)));
+    }
+    return {token,revision,valid:true,warnings:[...addedWarnings,...notes.filter(message=>message.startsWith('要確認')||message.startsWith('DB未一致')).map(message=>({code:'import-review',message,severity:'warning' as const}))],changes:notes};
+  }catch(e){
+    return {token,revision,valid:false,warnings:[{code:'invalid',message:error(e),severity:'error'}],changes:[]};
+  }
+}
 async function persist(p:Pending):Promise<Result>{if(busy)return fail('Save in progress');busy=true;pending=p;status='saving';saveError=undefined;publish();try{await repository.save(p.next,current.revision);current=p.next;undoStack=p.undo;redoStack=p.redo;pending=undefined;previews.clear();editionCandidate=undefined;status='saved';return {ok:true};}catch(e){status='error';saveError=error(e);return fail(e);}finally{busy=false;publish();}}
 function nextRevision(w:Workspace){const n=clone(w);n.revision=current.revision+1;return validate(n);}
 function undoRevision(w:Workspace){const n=clone(w);if(current.metadata)n.metadata=clone(current.metadata);else delete n.metadata;return nextRevision(n);}
