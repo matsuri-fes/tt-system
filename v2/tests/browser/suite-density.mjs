@@ -1,13 +1,13 @@
 // RV-13: information density with the filled 80-team fixture, v2 vs legacy.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { launch, closeBrowser, finish, runCase, importJson, FIXTURE, BASE, LEGACY_URL } from './suite-lib.mjs';
+import { launch, closeBrowser, finish, runCase, importJson, gotoApp, FIXTURE, BASE, LEGACY_URL } from './suite-lib.mjs';
 const fixture = JSON.parse(await readFile(FIXTURE, 'utf8'));
 const placed = Object.values(fixture.timetable).flatMap(Object.values).filter(v => !v.startsWith('special:')).length;
 async function measure(url, viewport, importer) {
   const { browser, page } = await launch(viewport);
   try {
-  await page.goto(url, { waitUntil: 'networkidle' });
+  await gotoApp(page, url);
   await importer(page);
   const isLegacy = url === LEGACY_URL;
   const teamSelector = isLegacy ? '#db-table-body tr' : '.ttd-db tbody tr';

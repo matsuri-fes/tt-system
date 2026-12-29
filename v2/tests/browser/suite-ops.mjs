@@ -1,6 +1,6 @@
 // TT slot basic operations — GUI acceptance cases (Issue #26, OP series).
 // Stateful sequence on one page; each case is isolated in try/catch.
-import { runCase, finish, tempFile, assertRoundtrip, launch, report, summary, revision, teamsText, importJson, cellAt, cardIn, emptyBtn, specialIn, waitingCount, waitingCard, html5Drag, clickMove, returnToWaiting, openWarnings, closeDialog, BASE } from './suite-lib.mjs';
+import { runCase, finish, tempFile, assertRoundtrip, launch, report, summary, revision, teamsText, importJson, cellAt, cardIn, emptyBtn, specialIn, waitingCount, waitingCard, html5Drag, clickMove, returnToWaiting, openWarnings, closeDialog, gotoApp, waitForRevisionAdvance, waitForCommandOutcome, waitForIdleFrame, alertText, BASE } from './suite-lib.mjs';
 
 const T = n => `合成チーム${String(n).padStart(2, '0')}`;
 try {
@@ -8,7 +8,7 @@ const { browser, page, dialogs } = await launch();
 let rev0;
 const caseRun = (id, name, fn) => runCase(id, name, fn, page);
 
-await page.goto(BASE, { waitUntil: 'networkidle' });
+await gotoApp(page, BASE);
 await importJson(page);
 
 await caseRun('OP-00', '大規模データ読込（80チーム）', async () => {
@@ -23,46 +23,53 @@ await caseRun('OP-00', '大規模データ読込（80チーム）', async () => 
 await caseRun('OP-01', '空き枠クリック→特殊枠作成', async () => {
   rev0 = await revision(page);
   await emptyBtn(page, '15:00', 0).click();
-  await page.waitForTimeout(300);
+  await page.locator('dialog[open]').waitFor({ state: 'visible' });
   await page.locator('dialog label', { hasText: '名称' }).locator('input').fill('テスト休憩');
   await page.getByRole('button', { name: '保存' }).click();
-  await page.waitForTimeout(400);
+  await waitForRevisionAdvance(page, rev0);
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
   if (await specialIn(page, '15:00', 0, 'テスト休憩').count() === 0) throw new Error('special not placed');
   if (await revision(page) <= rev0) throw new Error('revision did not advance');
   return 'rev ' + rev0 + '->' + (await revision(page));
 });
 await caseRun('OP-02', '特殊枠の名称変更', async () => {
+  rev0 = await revision(page);
   await specialIn(page, '9:00', 1, '開会式').click();
-  await page.waitForTimeout(300);
+  await page.locator('dialog[open]').waitFor({ state: 'visible' });
   await page.locator('dialog label', { hasText: '名称' }).locator('input').fill('開会式・改');
   await page.getByRole('button', { name: '保存' }).click();
-  await page.waitForTimeout(400);
+  await waitForRevisionAdvance(page, rev0);
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
   if (await specialIn(page, '9:00', 1, '開会式・改').count() === 0) throw new Error('renamed special missing');
 });
 await caseRun('OP-03', '特殊枠の保護ON→移動/削除が拒否される', async () => {
+  rev0 = await revision(page);
   await emptyBtn(page, '15:30', 0).click();
-  await page.waitForTimeout(300);
+  await page.locator('dialog[open]').waitFor({ state: 'visible' });
   await page.locator('dialog label', { hasText: '名称' }).locator('input').fill('テスト保護枠');
   await page.locator('dialog label', { hasText: '保護' }).locator('input[type=checkbox]').check();
   await page.getByRole('button', { name: '保存' }).click();
-  await page.waitForTimeout(400);
+  await waitForRevisionAdvance(page, rev0);
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
   const sp = specialIn(page, '15:30', 0, 'テスト保護枠');
   if (await sp.count() === 0) throw new Error('locked special not placed');
   if (await sp.getAttribute('draggable') !== 'false') throw new Error('locked special is draggable');
   await sp.click();
-  await page.waitForTimeout(300);
+  await page.locator('dialog[open]').waitFor({ state: 'visible' });
   const del = page.getByRole('button', { name: '削除' });
   const mv = page.getByRole('button', { name: '移動先を選択' });
   if (!(await del.isDisabled())) throw new Error('delete enabled on locked special');
   if (!(await mv.isDisabled())) throw new Error('move enabled on locked special');
-  await page.keyboard.press('Escape');
+  await closeDialog(page);
   return 'draggable=false, delete/move disabled';
 });
 await caseRun('OP-04', '保護OFF→特殊枠を削除できる', async () => {
+  rev0 = await revision(page);
   await specialIn(page, '15:00', 0, 'テスト休憩').click();
-  await page.waitForTimeout(300);
+  await page.locator('dialog[open]').waitFor({ state: 'visible' });
   await page.getByRole('button', { name: '削除' }).click();
-  await page.waitForTimeout(500);
+  await waitForRevisionAdvance(page, rev0);
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
   if (await specialIn(page, '15:00', 0, 'テスト休憩').count() !== 0) throw new Error('special still present');
   if (await emptyBtn(page, '15:00', 0).count() === 0) throw new Error('slot not empty after delete');
 });
@@ -73,11 +80,13 @@ await caseRun('OP-06', '待機→空き枠（クリック移動）＋Undo/Redo',
   await clickMove(page, waitingCard(page, 'メイン', T(21)), emptyBtn(page, '15:05', 0));
   if (await cardIn(page, '15:05', 0, T(21)).count() === 0) throw new Error('team not placed');
   if (await waitingCount(page, 'メイン') !== w0 - 1) throw new Error('waiting count did not decrease');
+  rev0 = await revision(page);
   await page.getByRole('button', { name: '元に戻す' }).click();
-  await page.waitForTimeout(400);
+  await waitForRevisionAdvance(page, rev0);
   if (await cardIn(page, '15:05', 0, T(21)).count() !== 0) throw new Error('undo did not unplace');
+  rev0 = await revision(page);
   await page.getByRole('button', { name: 'やり直す' }).click();
-  await page.waitForTimeout(400);
+  await waitForRevisionAdvance(page, rev0);
   if (await cardIn(page, '15:05', 0, T(21)).count() === 0) throw new Error('redo did not replace');
   return 'undo/redo round-trip ok';
 });
@@ -101,7 +110,7 @@ await caseRun('OP-09', '待機→占有済み枠で入替（既存は同一会�
 await caseRun('OP-10', 'TT→待機へ戻す', async () => {
   const w0 = await waitingCount(page, 'メイン');
   await cardIn(page, '11:40', 0, T(17)).click();
-  await page.waitForTimeout(250);
+  await page.locator('.ttd-selection').waitFor({ state: 'visible' });
   await returnToWaiting(page, 'メイン');
   if (await waitingCount(page, 'メイン') !== w0 + 1) throw new Error('waiting did not increase');
   if (await waitingCard(page, 'メイン', T(17)).count() === 0) throw new Error('t17 not in waiting');
@@ -113,13 +122,14 @@ await caseRun('OP-11', '複数選択（Ctrl）→相対配置で一括移動', a
   await cardIn(page, '11:20', 0, T(15)).click();
   await cardIn(page, '11:30', 0, T(16)).click();
   await page.keyboard.up('Control');
-  await page.waitForTimeout(250);
+  await page.locator('.ttd-selection', { hasText: '2件選択' }).waitFor({ state: 'visible' });
   const body = await page.locator('body').innerText();
   if (!/2件選択/.test(body)) throw new Error('selection label missing');
   await page.getByRole('button', { name: '移動先を選択' }).click();
-  await page.waitForTimeout(250);
+  await page.locator('.ttd-selection button[aria-pressed="true"]').waitFor({ state: 'visible' });
+  rev0 = await revision(page);
   await emptyBtn(page, '16:00', 0).click();
-  await page.waitForTimeout(450);
+  await waitForRevisionAdvance(page, rev0);
   if (await cardIn(page, '16:00', 0, T(15)).count() === 0) throw new Error('t15 not at 16:00');
   if (await cardIn(page, '16:10', 0, T(16)).count() === 0) throw new Error('t16 not at 16:10 (relative offset)');
 });
@@ -128,36 +138,39 @@ await caseRun('OP-12', '選択解除（Esc／通常クリック／再クリッ�
   await cardIn(page, '16:00', 0, T(15)).click();
   await cardIn(page, '16:10', 0, T(16)).click();
   await page.keyboard.up('Control');
+  await page.locator('.ttd-selection', { hasText: '2件選択' }).waitFor({ state: 'visible' });
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(250);
+  await page.locator('.ttd-selection').waitFor({ state: 'hidden' });
   let body = await page.locator('body').innerText();
   if (/2件選択/.test(body)) throw new Error('Esc did not clear');
   await cardIn(page, '16:00', 0, T(15)).click();
-  await page.waitForTimeout(200);
+  await page.locator('.ttd-selection', { hasText: '1件選択' }).waitFor({ state: 'visible' });
   await page.keyboard.down('Control');
   await cardIn(page, '16:10', 0, T(16)).click();
   await page.keyboard.up('Control');
-  await page.waitForTimeout(200);
+  await page.locator('.ttd-selection', { hasText: '2件選択' }).waitFor({ state: 'visible' });
   body = await page.locator('body').innerText();
   if (!/2件選択/.test(body)) throw new Error('ctrl+click did not add');
   await page.keyboard.down('Control');
   await cardIn(page, '16:10', 0, T(16)).click();
   await page.keyboard.up('Control');
-  await page.waitForTimeout(200);
+  await page.locator('.ttd-selection', { hasText: '1件選択' }).waitFor({ state: 'visible' });
   body = await page.locator('body').innerText();
   if (/2件選択/.test(body)) throw new Error('ctrl re-click did not toggle off');
   await page.keyboard.press('Escape');
+  await page.locator('.ttd-selection').waitFor({ state: 'hidden' });
 });
 await caseRun('OP-13', '複数待機→一括配置', async () => {
   await page.keyboard.down('Control');
   await waitingCard(page, 'メイン', T(23)).click();
   await waitingCard(page, 'メイン', T(24)).click();
   await page.keyboard.up('Control');
-  await page.waitForTimeout(250);
+  await page.locator('.ttd-selection', { hasText: '2件選択' }).waitFor({ state: 'visible' });
   await page.getByRole('button', { name: '移動先を選択' }).click();
-  await page.waitForTimeout(250);
+  await page.locator('.ttd-selection button[aria-pressed="true"]').waitFor({ state: 'visible' });
+  rev0 = await revision(page);
   await emptyBtn(page, '17:00', 0).click();
-  await page.waitForTimeout(450);
+  await waitForRevisionAdvance(page, rev0);
   const a = await cardIn(page, '17:00', 0, T(23)).count();
   const b = await cardIn(page, '17:05', 0, T(24)).count() || await cardIn(page, '17:05', 0, T(23)).count();
   if (!a && !b) throw new Error('neither placed at 17:00/17:05');
@@ -169,7 +182,7 @@ await caseRun('OP-14', '複数TT→一括で待機へ戻す', async () => {
   await cardIn(page, '11:00', 0, T(13)).click();
   await cardIn(page, '11:10', 0, T(14)).click();
   await page.keyboard.up('Control');
-  await page.waitForTimeout(250);
+  await page.locator('.ttd-selection', { hasText: '2件選択' }).waitFor({ state: 'visible' });
   await returnToWaiting(page, 'メイン');
   if (await waitingCount(page, 'メイン') !== w0 + 2) throw new Error('waiting +2 expected, got ' + (await waitingCount(page, 'メイン')));
 });
@@ -178,17 +191,19 @@ await caseRun('OP-15a', '拒否：複数移動→保護特殊枠（状態維持�
   await cardIn(page, '16:00', 0, T(15)).click();
   await cardIn(page, '16:10', 0, T(16)).click();
   await page.keyboard.up('Control');
-  await page.waitForTimeout(250);
+  await page.locator('.ttd-selection', { hasText: '2件選択' }).waitFor({ state: 'visible' });
   rev0 = await revision(page);
+  const prevAlert = await alertText(page);
   await page.getByRole('button', { name: '移動先を選択' }).click();
-  await page.waitForTimeout(250);
+  await page.locator('.ttd-selection button[aria-pressed="true"]').waitFor({ state: 'visible' });
   await specialIn(page, '15:30', 0, 'テスト保護枠').click();
-  await page.waitForTimeout(450);
+  await waitForCommandOutcome(page, rev0, prevAlert);
   if (await revision(page) !== rev0) throw new Error('revision changed on rejected move');
   if (await cardIn(page, '16:00', 0, T(15)).count() === 0) throw new Error('t15 moved despite rejection');
   const body = await page.locator('body').innerText();
   if (!/2件選択/.test(body)) throw new Error('selection lost after rejection');
   await page.keyboard.press('Escape');
+  await page.locator('.ttd-selection').waitFor({ state: 'hidden' });
 });
 await caseRun('OP-15b', '拒否：別会場への移動', async () => {
   rev0 = await revision(page);
@@ -196,21 +211,24 @@ await caseRun('OP-15b', '拒否：別会場への移動', async () => {
   if (await revision(page) !== rev0) throw new Error('revision changed');
   if (await cardIn(page, '16:00', 0, T(15)).count() === 0) throw new Error('moved cross-venue');
   await page.keyboard.press('Escape');
+  await page.locator('.ttd-selection').waitFor({ state: 'hidden' });
 });
 await caseRun('OP-15c', '拒否：範囲外への複数移動', async () => {
   await page.keyboard.down('Control');
   await cardIn(page, '16:00', 0, T(15)).click();
   await cardIn(page, '16:10', 0, T(16)).click();
   await page.keyboard.up('Control');
-  await page.waitForTimeout(250);
+  await page.locator('.ttd-selection', { hasText: '2件選択' }).waitFor({ state: 'visible' });
   rev0 = await revision(page);
+  const prevAlert = await alertText(page);
   await page.getByRole('button', { name: '移動先を選択' }).click();
-  await page.waitForTimeout(250);
+  await page.locator('.ttd-selection button[aria-pressed="true"]').waitFor({ state: 'visible' });
   await emptyBtn(page, '21:55', 0).click();
-  await page.waitForTimeout(450);
+  await waitForCommandOutcome(page, rev0, prevAlert);
   if (await cardIn(page, '16:00', 0, T(15)).count() === 0 || await cardIn(page, '16:10', 0, T(16)).count() === 0) throw new Error('moved despite out-of-range');
   if (await revision(page) !== rev0) throw new Error('revision changed');
   await page.keyboard.press('Escape');
+  await page.locator('.ttd-selection').waitFor({ state: 'hidden' });
 });
 await caseRun('OP-15d', 'ドロップキャンセルで状態不変', async () => {
   rev0 = await revision(page);
@@ -218,7 +236,7 @@ await caseRun('OP-15d', 'ドロップキャンセルで状態不変', async () =
   const dt = await page.evaluateHandle(() => { const d = new DataTransfer(); d.setData = () => {}; d.getData = () => ''; return d; });
   await src.dispatchEvent('dragstart', { dataTransfer: dt });
   await src.dispatchEvent('dragend', { dataTransfer: dt });
-  await page.waitForTimeout(300);
+  await waitForIdleFrame(page);
   if (await revision(page) !== rev0) throw new Error('revision changed on cancel');
 });
 
@@ -229,11 +247,12 @@ await caseRun('OP-16', '特殊枠の単独移動（ドラッグ）', async () =>
 });
 await caseRun('OP-05', '特殊枠→チーム枠で入替（上書きで消えない）', async () => {
   await specialIn(page, '13:00', 0, '休憩').click();
-  await page.waitForTimeout(300);
+  await page.locator('dialog[open]').waitFor({ state: 'visible' });
   await page.getByRole('button', { name: '移動先を選択' }).click();
-  await page.waitForTimeout(250);
+  await page.locator('.ttd-selection button[aria-pressed="true"]').waitFor({ state: 'visible' });
+  rev0 = await revision(page);
   await cardIn(page, '10:40', 0, T(11)).click();
-  await page.waitForTimeout(450);
+  await waitForRevisionAdvance(page, rev0);
   if (await specialIn(page, '10:40', 0, '休憩').count() === 0) throw new Error('special not swapped in');
   if (await cardIn(page, '13:00', 0, T(11)).count() === 0) throw new Error('team did not take special slot');
 });
@@ -244,7 +263,7 @@ await caseRun('OP-17', '特殊枠↔チーム入替（ドラッグ、サブ会�
 });
 await caseRun('OP-18', '同じ枠へのドロップは無変更', async () => {
   rev0 = await revision(page);
-  await html5Drag(page, cardIn(page, '12:00', 0, T(20)), cellAt(page, '12:00', 0));
+  await html5Drag(page, cardIn(page, '12:00', 0, T(20)), cellAt(page, '12:00', 0), { expectNoOp: true });
   if (await revision(page) !== rev0) throw new Error('revision changed on same-slot drop');
 });
 
@@ -266,7 +285,12 @@ await caseRun('OP-22', 'ドラッグ中のドロップ可視表示', async () =>
   const dt = await page.evaluateHandle(() => { const d = new DataTransfer(); d.setData = () => {}; d.getData = () => ''; return d; });
   await src.dispatchEvent('dragstart', { dataTransfer: dt });
   await dst.dispatchEvent('dragover', { dataTransfer: dt });
-  await page.waitForTimeout(150);
+  const dstHandle = await dst.elementHandle();
+  try {
+    await page.waitForFunction(el => el?.classList.contains('ttd-drop'), dstHandle);
+  } finally {
+    await dstHandle?.dispose();
+  }
   const cls = await dst.getAttribute('class');
   await src.dispatchEvent('dragend', { dataTransfer: dt });
   if (!/ttd-drop/.test(cls || '')) throw new Error('no ttd-drop highlight, class=' + cls);
@@ -288,7 +312,7 @@ await caseRun('OP-24', '同時出演は拒否でなく0分警告になる', asyn
 await caseRun('OP-20', 'JSON往復で配置と保護状態が一致', async () => {
   const dlPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: '書出' }).click();
-  await page.waitForTimeout(300);
+  await page.locator('dialog[open]').waitFor({ state: 'visible' });
   await page.locator('dialog, [role=dialog]').last().locator('button').filter({ hasText: 'JSON' }).first().click();
   const dl = await dlPromise;
   const p = tempFile('r2-export.json');
@@ -297,7 +321,7 @@ await caseRun('OP-20', 'JSON往復で配置と保護状態が一致', async () =
   const page2 = await page.context().browser().newContext({ viewport: { width: 1440, height: 900 } }).then(c => c.newPage());
   page2.setDefaultTimeout(9000);
   page2.on('dialog', async d => { await d.accept(); });
-  await page2.goto(BASE, { waitUntil: 'networkidle' });
+  await gotoApp(page2, BASE);
   await importJson(page2, p);
   const t = await teamsText(page2);
   if (t !== '80 / 80') throw new Error('roundtrip teams=' + t);
@@ -313,22 +337,27 @@ await caseRun('OP-20', 'JSON往復で配置と保護状態が一致', async () =
 await caseRun('OP-21', '不規則時刻（9:07）のTT CSV取込と行順', async () => {
   // The TT replacement must refuse while a locked special exists (verified in
   // the dialog message); unlock and delete the OP-03 special first.
+  rev0 = await revision(page);
   await specialIn(page, '15:30', 0, 'テスト保護枠').click();
-  await page.waitForTimeout(300);
+  await page.locator('dialog[open]').waitFor({ state: 'visible' });
   await page.locator('dialog label', { hasText: '保護' }).locator('input[type=checkbox]').uncheck();
   await page.getByRole('button', { name: '保存' }).click();
-  await page.waitForTimeout(400);
+  await waitForRevisionAdvance(page, rev0);
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
+  rev0 = await revision(page);
   await specialIn(page, '15:30', 0, 'テスト保護枠').click();
-  await page.waitForTimeout(300);
+  await page.locator('dialog[open]').waitFor({ state: 'visible' });
   await page.getByRole('button', { name: '削除' }).click();
-  await page.waitForTimeout(500);
+  await waitForRevisionAdvance(page, rev0);
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
   const fs = await import('node:fs');
   fs.writeFileSync(tempFile('r2-tt.csv'), '﻿,メイン,,サブ,,パレ,\n9:07,合成チーム30,9:07,,9:07,\n9:05,合成チーム31,9:05,,9:05,\n');
   await page.getByRole('button', { name: '読込' }).click();
-  await page.waitForTimeout(300);
-  const csvInputs = page.locator('dialog input[type=file][accept*="csv"]');
+  const csvInputs = page.locator('dialog[open] input[type=file][accept*="csv"]');
+  await csvInputs.nth(1).waitFor({ state: 'visible' });
+  rev0 = await revision(page);
   await csvInputs.nth(1).setInputFiles(tempFile('r2-tt.csv'));
-  await page.waitForTimeout(1000);
+  await waitForRevisionAdvance(page, rev0);
 
   const rows = await page.locator('tbody tr th').allInnerTexts();
   const i07 = rows.findIndex(x => x.trim() === '09:07');
